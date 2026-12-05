@@ -1,0 +1,315 @@
+name: EndlessInvok Public CI (Zero-Leak)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "source-target.json"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: endlessinvok-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  compliance-and-unit:
+    name: Static Compliance, UI Structure Contract & Unit Suites (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v4
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Resolve Target Ref & Checkout Private Source
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="$INPUT_REF"
+          TARGET_SHA="$INPUT_SHA"
+          if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
+            TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          if [[ -n "$TARGET_SHA" ]]; then
+            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >/dev/null 2>&1
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >/dev/null 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
+          if [[ -n "$TARGET_SHA" && "$ACTUAL_SHA" != "$TARGET_SHA" ]]; then
+            echo "::error::Resolved SHA mismatch"
+            exit 1
+          fi
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+
+      - name: Run Compliance, Unit Suites & 100-Fusion QA
+        timeout-minutes: 8
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/unit.log"
+          node scripts/check_pocket_compliance.mjs > "$LOG" 2>&1
+          echo "check_pocket_compliance: passed"
+          npm test >> "$LOG" 2>&1
+          echo "npm test: passed"
+          npm run qa:100 >> "$LOG" 2>&1
+          echo "npm run qa:100: passed"
+
+      - name: Push Unit Status & Logs to Private EndlessInvok Branch
+        if: always() && steps.src.outputs.sha != ''
+        env:
+          JOB_STATUS: ${{ job.status }}
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-ci-unit"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"workflow":"ci.yml","job":"compliance-and-unit","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/unit.log" ]]; then
+            tail -n 300 "$RUNNER_TEMP/ci-logs/unit.log" > unit.log
+          fi
+          git add -A
+          git commit -q -m "ci(unit): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-unit-status >/dev/null 2>&1
+          echo "Synced status=$JOB_STATUS to private branch ci-unit-status"
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/sync-ci-unit" "$RUNNER_TEMP/id_ed25519"
+
+  pocket-native-full-e2e:
+    name: Cloud Guest Build + Pocket Native Full-Page E2E & Flutter Host Gate (macOS)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v4
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Resolve Target Ref & Checkout Private Source + Open SDK
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="$INPUT_REF"
+          TARGET_SHA="$INPUT_SHA"
+          if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
+            TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          if [[ -n "$TARGET_SHA" ]]; then
+            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >/dev/null 2>&1
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >/dev/null 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
+          if [[ -n "$TARGET_SHA" && "$ACTUAL_SHA" != "$TARGET_SHA" ]]; then
+            echo "::error::Resolved SHA mismatch"
+            exit 1
+          fi
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >/dev/null 2>&1
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+
+      - name: Push Runner Started Heartbeat to Private EndlessInvok Branch
+        if: steps.src.outputs.sha != ''
+        env:
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          STAGE="$RUNNER_TEMP/sync-ci-start"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"workflow":"ci.yml","job":"pocket-native-full-e2e","status":"in_progress","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          git add -A
+          git commit -q -m "ci(e2e): ${SOURCE_SHA:0:7} (in_progress)"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 || true
+
+      - name: Install Official Pocket Standalone SDK
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$RUNNER_TEMP/pocket-sdk"
+          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs \
+            | node --input-type=module - --dir="$SDK_DIR" --no-start >> "$RUNNER_TEMP/ci-logs/e2e.log" 2>&1
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Pocket SDK installed"
+
+      - name: Typecheck, Lint & Cloud Build QJBC/PAK
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
+          npm run check >> "$LOG" 2>&1
+          echo "npm run check: passed"
+          npm run lint >> "$LOG" 2>&1
+          echo "npm run lint: passed"
+          npm run build >> "$LOG" 2>&1
+          echo "npm run build: passed"
+
+      - name: Run Pocket Full-Page E2E Gate
+        timeout-minutes: 6
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          npm run test:e2e:pocket >> "$RUNNER_TEMP/ci-logs/e2e.log" 2>&1
+          echo "npm run test:e2e:pocket: passed"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Execute Flutter Host Cold-Start & Simulator Gate
+        timeout-minutes: 7
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+          cd flutter
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1
+          flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
+          echo "ota_config_and_host_test: passed"
+          NATIVE_LIB="$POCKET_SDK_ROOT/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
+          if [[ ! -f "$NATIVE_LIB" ]]; then
+            NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
+          fi
+          if [[ ! -f "$NATIVE_LIB" ]]; then
+            STATIC_A="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.a"
+            if [[ -f "$STATIC_A" ]]; then
+              NATIVE_LIB="$RUNNER_TEMP/libpocket_flutter.dylib"
+              clang -dynamiclib \
+                -Wl,-force_load,"$STATIC_A" \
+                -lc++ -lc -lm -liconv \
+                -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework Security \
+                -o "$NATIVE_LIB" >> "$LOG" 2>&1
+            fi
+          fi
+          POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+          SHANHAI_REQUIRE_NATIVE_LIB=1 \
+          SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+          flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+          echo "mobile_simulator_visual_fps_test: passed"
+
+      - name: Push E2E Status, Logs & Diagnostics to Private EndlessInvok Branch
+        if: always() && steps.src.outputs.sha != ''
+        env:
+          JOB_STATUS: ${{ job.status }}
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-ci-e2e"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/artifacts"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"workflow":"ci.yml","job":"pocket-native-full-e2e","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/e2e.log" ]]; then
+            tail -n 320 "$RUNNER_TEMP/ci-logs/e2e.log" > e2e.log
+          fi
+          for dir in pocket-e2e-shots flutter-host-shots pocket-e2e-failure; do
+            if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" ]]; then
+              cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" "$STAGE/artifacts/$dir"
+            fi
+          done
+          git add -A
+          git commit -q -m "ci(e2e): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1
+          echo "Synced status=$JOB_STATUS to private branch ci-e2e-status"
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/sync-ci-start" "$RUNNER_TEMP/sync-ci-e2e" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/libpocket_flutter.dylib" "$RUNNER_TEMP/id_ed25519"

@@ -1,0 +1,730 @@
+name: EndlessInvok Mobile Release (Zero-Leak Public CI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "目标 GitHub Release Tag (如 v1.2.0-b30，留空默认读取 pocket.json 当前版本)"
+        required: false
+        default: ""
+        type: string
+      upload_release:
+        description: "将加密后的 .apk.enc 上传至公开 Release（不含明文源码/APK）"
+        type: boolean
+        default: true
+      publish_public_ota:
+        description: "按需将已签名 OTA 热更包发布至公开 Release（默认关闭，仅推私有分支）"
+        type: boolean
+        default: false
+      upload_testflight:
+        description: "构建 iOS IPA 并上传至 App Store Connect TestFlight"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  build-and-verify-guest:
+    name: Cloud Build QJBC/PAK + Pocket Full-Page E2E Gate + Sign OTA
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      source_sha: ${{ steps.src.outputs.sha }}
+      target_tag: ${{ steps.meta.outputs.target_tag }}
+      target_version: ${{ steps.meta.outputs.target_version }}
+      target_build: ${{ steps.meta.outputs.target_build }}
+    steps:
+      - name: Checkout Private Source & Public Open SDK
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="${INPUT_REF:-main}"
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          if [[ -n "$INPUT_SHA" ]]; then
+            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$INPUT_SHA" >/dev/null 2>&1
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$INPUT_SHA" >/dev/null 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
+          if [[ -n "$INPUT_SHA" && "$ACTUAL_SHA" != "$INPUT_SHA" ]]; then
+            echo "::error::Resolved SHA mismatch"
+            exit 1
+          fi
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >/dev/null 2>&1
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Resolve Target Version, Build Number & Release Tag
+        id: meta
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          node --input-type=module << 'RESOLVE_META'
+          import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+
+          const pocketJson = JSON.parse(readFileSync("pocket.json", "utf8"));
+          let rawTag = (process.env.INPUT_TAG || "").trim();
+          let version = pocketJson.version || "1.2.0";
+          let build = Number(pocketJson.build || 27);
+          if (rawTag) {
+            const m = /^v?([0-9]+\.[0-9]+\.[0-9]+)-b([0-9]+)$/.exec(rawTag);
+            if (m) {
+              version = m[1];
+              build = Number(m[2]);
+            }
+          }
+          const targetTag = rawTag || `v${version}-b${build}`;
+
+          pocketJson.version = version;
+          pocketJson.build = build;
+          writeFileSync("pocket.json", JSON.stringify(pocketJson, null, 2) + "\n");
+
+          const pubspec = readFileSync("flutter/pubspec.yaml", "utf8").replace(
+            /^version:\s*[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9]+)?\s*$/m,
+            `version: ${version}+${build}`,
+          );
+          writeFileSync("flutter/pubspec.yaml", pubspec);
+
+          const out = process.env.GITHUB_OUTPUT;
+          appendFileSync(out, `target_tag=${targetTag}\n`);
+          appendFileSync(out, `target_version=${version}\n`);
+          appendFileSync(out, `target_build=${build}\n`);
+          console.log(`[release:meta] Resolved tag=${targetTag} (version=${version}, build=${build})`);
+          RESOLVE_META
+
+      - name: Cache npm Registry Tarballs
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: endlessinvok-npm-${{ runner.os }}-${{ hashFiles('**/package.json') }}
+          restore-keys: |
+            endlessinvok-npm-${{ runner.os }}-
+
+      - name: Install Official Pocket Standalone SDK
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$RUNNER_TEMP/pocket-sdk"
+          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs \
+            | node --input-type=module - --dir="$SDK_DIR" --no-start >> "$RUNNER_TEMP/ci-logs/guest.log" 2>&1
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Pocket SDK installed"
+
+      - name: Run Compliance, Unit, Lint, Build & Pocket E2E Gate
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/guest.log"
+          node scripts/check_pocket_compliance.mjs >> "$LOG" 2>&1
+          npm test >> "$LOG" 2>&1
+          npm run check >> "$LOG" 2>&1
+          npm run lint >> "$LOG" 2>&1
+          npm run qa:100 >> "$LOG" 2>&1
+          npm run build >> "$LOG" 2>&1
+          npm run test:e2e:pocket >> "$LOG" 2>&1
+          echo "Guest compliance, build & Pocket E2E gate: passed"
+
+      - name: Sign Cloud-Built OTA Bundle (Ed25519)
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          SHANHAI_OTA_SIGNING_JSON: ${{ secrets.SHANHAI_OTA_SIGNING_JSON }}
+          SHANHAI_OTA_PRIVATE_KEY_PEM: ${{ secrets.SHANHAI_OTA_PRIVATE_KEY_PEM }}
+          SHANHAI_OTA_KEY_ID: ${{ secrets.SHANHAI_OTA_KEY_ID }}
+          TARGET_TAG: ${{ steps.meta.outputs.target_tag }}
+          TARGET_VER: ${{ steps.meta.outputs.target_version }}
+          TARGET_BLD: ${{ steps.meta.outputs.target_build }}
+        run: |
+          set -euo pipefail
+          node scripts/publish_ota_release.mjs \
+            --skip-build \
+            --tag "$TARGET_TAG" \
+            --version "$TARGET_VER" \
+            --build "$TARGET_BLD" >> "$RUNNER_TEMP/ci-logs/guest.log" 2>&1
+          echo "Signed OTA bundle generated"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Verify Signed OTA Hydration & Flutter Host Simulator Gate
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/guest.log"
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1
+          node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+          cd flutter
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1
+          flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
+          NATIVE_LIB="$POCKET_SDK_ROOT/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
+          if [[ ! -f "$NATIVE_LIB" ]]; then
+            NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
+          fi
+          if [[ ! -f "$NATIVE_LIB" ]]; then
+            STATIC_A="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.a"
+            if [[ -f "$STATIC_A" ]]; then
+              NATIVE_LIB="$RUNNER_TEMP/libpocket_flutter.dylib"
+              clang -dynamiclib \
+                -Wl,-force_load,"$STATIC_A" \
+                -lc++ -lc -lm -liconv \
+                -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework Security \
+                -o "$NATIVE_LIB" >> "$LOG" 2>&1
+            fi
+          fi
+          POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+          SHANHAI_REQUIRE_NATIVE_LIB=1 \
+          SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+          flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+          echo "Flutter host simulator gate: passed"
+
+      - name: Encrypt Signed OTA Bundle for Inter-Job Transfer
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_CI_ARTIFACT_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_CI_ARTIFACT_KEY secret"
+            exit 1
+          fi
+          tar -czf "$RUNNER_TEMP/ota-bundle.tar.gz" -C "$RUNNER_TEMP/work/EndlessInvok/dist/ota" .
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$RUNNER_TEMP/ota-bundle.tar.gz" \
+            -out "$RUNNER_TEMP/ota-enc/verified-signed-ota-bundle.tar.gz.enc" \
+            -pass env:ENDLESSINVOK_CI_ARTIFACT_KEY
+          rm -f "$RUNNER_TEMP/ota-bundle.tar.gz"
+
+      - name: Upload Encrypted Inter-Job OTA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-signed-ota-bundle-enc
+          path: ${{ runner.temp }}/ota-enc/verified-signed-ota-bundle.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Push Guest Gate Failure Diagnostics to Private EndlessInvok Branch
+        if: failure() && steps.src.outputs.sha != ''
+        env:
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-release-guest"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"job":"build-and-verify-guest","status":"failure","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/guest.log" ]]; then
+            tail -n 350 "$RUNNER_TEMP/ci-logs/guest.log" > guest.log
+          fi
+          if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" ]]; then
+            cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" "$STAGE/pocket-e2e-failure"
+          fi
+          git add -A
+          git commit -q -m "ci(release-guest): ${SOURCE_SHA:0:7} (failure)"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-guest >/dev/null 2>&1 || true
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/sync-release-guest" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/libpocket_flutter.dylib" "$RUNNER_TEMP/id_ed25519"
+
+  publish-ota-release:
+    name: Publish Signed OTA to Private EndlessInvok Branches (Optional Public Mirror)
+    needs: build-and-verify-guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      target_tag: ${{ needs.build-and-verify-guest.outputs.target_tag }}
+    steps:
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Download & Decrypt Signed OTA Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-signed-ota-bundle-enc
+          path: ${{ runner.temp }}/ota-enc
+
+      - name: Checkout Private Source & Decrypt OTA
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
+          INPUT_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/verified-ota" "$RUNNER_TEMP/ci-logs"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$RUNNER_TEMP/ota-enc/verified-signed-ota-bundle.tar.gz.enc" \
+            -out "$RUNNER_TEMP/ota-bundle.tar.gz" \
+            -pass env:ENDLESSINVOK_CI_ARTIFACT_KEY
+          tar -xzf "$RUNNER_TEMP/ota-bundle.tar.gz" -C "$RUNNER_TEMP/work/verified-ota"
+          rm -f "$RUNNER_TEMP/ota-bundle.tar.gz"
+
+      - name: Push Signed OTA Bundle to Private EndlessInvok (gh-pages & ci-release-ota)
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH_PUBLIC_OTA: ${{ inputs.publish_public_ota }}
+          TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
+          TARGET_VER: ${{ needs.build-and-verify-guest.outputs.target_version }}
+          TARGET_BLD: ${{ needs.build-and-verify-guest.outputs.target_build }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/ota-publish
+          node scripts/hydrate_flutter_assets_from_ota.mjs \
+            --from-dir "$RUNNER_TEMP/work/verified-ota" \
+            --export-ota-dir dist/ota-publish >> "$RUNNER_TEMP/ci-logs/ota.log" 2>&1
+
+          STAGE_PAGES="$RUNNER_TEMP/gh-pages-ota"
+          rm -rf "$STAGE_PAGES"
+          mkdir -p "$STAGE_PAGES/ota"
+          cp dist/ota-publish/* "$STAGE_PAGES/"
+          cp dist/ota-publish/* "$STAGE_PAGES/ota/"
+          touch "$STAGE_PAGES/.nojekyll"
+          (
+            cd "$STAGE_PAGES"
+            git init -q
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -q -m "ota(pages): ${TARGET_TAG}"
+            export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+            git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/gh-pages >/dev/null 2>&1
+            git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1
+          )
+          echo "Published OTA bundle to private EndlessInvok branches (gh-pages, ci-release-ota)"
+
+          if [[ "$PUBLISH_PUBLIC_OTA" == "true" ]]; then
+            printf '## EndlessInvok %s OTA\n' "$TARGET_TAG" > dist/release-notes.md
+            if gh release view "$TARGET_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$TARGET_TAG" dist/ota-publish/* --repo "${{ github.repository }}" --clobber
+            else
+              gh release create "$TARGET_TAG" dist/ota-publish/* \
+                --repo "${{ github.repository }}" \
+                --prerelease \
+                --title "EndlessInvok ${TARGET_TAG}" \
+                --notes-file dist/release-notes.md
+            fi
+          fi
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/gh-pages-ota" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/id_ed25519"
+
+  android-encrypted-release:
+    name: Build & Encrypt Android Release APK -> Private Branch & Encrypted Release
+    needs:
+      - build-and-verify-guest
+      - publish-ota-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted OTA Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-signed-ota-bundle-enc
+          path: ${{ runner.temp }}/ota-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt OTA
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
+          INPUT_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >/dev/null 2>&1
+          mkdir -p "$RUNNER_TEMP/work/EndlessInvok/dist/ota"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$RUNNER_TEMP/ota-enc/verified-signed-ota-bundle.tar.gz.enc" \
+            -out "$RUNNER_TEMP/ota-bundle.tar.gz" \
+            -pass env:ENDLESSINVOK_CI_ARTIFACT_KEY
+          tar -xzf "$RUNNER_TEMP/ota-bundle.tar.gz" -C "$RUNNER_TEMP/work/EndlessInvok/dist/ota"
+          rm -f "$RUNNER_TEMP/ota-bundle.tar.gz"
+          node "$RUNNER_TEMP/work/EndlessInvok/scripts/apply_pocket_sdk_ota_overlay.mjs" "$RUNNER_TEMP/work/FPKit/pocket/sdk" >> "$RUNNER_TEMP/ci-logs/android.log" 2>&1
+
+      - name: Cache Gradle Artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: endlessinvok-gradle-${{ runner.os }}-${{ hashFiles('**/gradle-wrapper.properties', '**/build.gradle.kts') }}
+          restore-keys: |
+            endlessinvok-gradle-${{ runner.os }}-
+
+      - name: Hydrate Signed Assets, Build & Encrypt Android APK
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          TARGET_VER: ${{ needs.build-and-verify-guest.outputs.target_version }}
+          TARGET_BLD: ${{ needs.build-and-verify-guest.outputs.target_build }}
+          SHANHAI_APK_KEY: ${{ secrets.SHANHAI_APK_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.SHANHAI_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SHANHAI_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.SHANHAI_ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.SHANHAI_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/android.log"
+          node -e '
+            const fs = require("fs");
+            const pub = fs.readFileSync("flutter/pubspec.yaml", "utf8").replace(
+              /^version:\s*[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9]+)?\s*$/m,
+              `version: ${process.env.TARGET_VER}+${process.env.TARGET_BLD}`
+            );
+            fs.writeFileSync("flutter/pubspec.yaml", pub);
+          '
+          node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1
+          node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+
+          mkdir -p local-keys
+          chmod 700 local-keys
+          if [[ -n "${SHANHAI_APK_KEY:-}" ]]; then
+            printf '%s\n' "$SHANHAI_APK_KEY" > local-keys/apk-release.pass
+            chmod 600 local-keys/apk-release.pass
+          fi
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > local-keys/upload-keystore.jks
+            chmod 600 local-keys/upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=%s/local-keys/upload-keystore.jks\n' \
+              "$ANDROID_KEYSTORE_PASSWORD" \
+              "${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" \
+              "${ANDROID_KEY_ALIAS:-shanhai_release}" \
+              "$(pwd)" > flutter/android/key.properties
+          fi
+
+          (
+            cd flutter
+            mkdir -p ../dist/symbols/android
+            rm -f pubspec.lock
+            flutter pub get >> "$LOG" 2>&1
+            flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
+            flutter build apk --release \
+              --split-per-abi \
+              --target-platform android-arm64 \
+              --tree-shake-icons \
+              --split-debug-info=../dist/symbols/android \
+              -Ppocket.compressNativeLibraries=true >> "$LOG" 2>&1
+          )
+          APK_PATH="flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          if [[ ! -f "$APK_PATH" ]]; then
+            APK_PATH="flutter/build/app/outputs/flutter-apk/app-release.apk"
+          fi
+          node scripts/encrypt_apk_artifact.mjs --apk "$APK_PATH" >> "$LOG" 2>&1
+          echo "Encrypted Android release APK built"
+
+      - name: Upload Encrypted .apk.enc Only to Public Release
+        if: ${{ inputs.upload_release != false }}
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TARGET_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TARGET_TAG" \
+              --repo "${{ github.repository }}" \
+              --prerelease \
+              --title "EndlessInvok Encrypted Release (${TARGET_TAG})" \
+              --notes "Encrypted release artifacts only (AES/RSA protected)."
+          fi
+          gh release upload "$TARGET_TAG" \
+            dist/apk-encrypted/*.apk.enc \
+            dist/apk-encrypted/*.apk.enc.sha256 \
+            dist/apk-encrypted/*.meta.json \
+            --repo "${{ github.repository }}" \
+            --clobber
+          echo "Uploaded encrypted APK bundle to ${GITHUB_REPOSITORY} release ${TARGET_TAG}"
+
+      - name: Push Encrypted APK & Log to Private EndlessInvok ci-release-android Branch
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-android"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf '{"job":"android-encrypted-release","status":"%s","tag":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$TARGET_TAG" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/android.log" ]]; then
+            tail -n 200 "$RUNNER_TEMP/ci-logs/android.log" > android-build.log
+          fi
+          cp "$RUNNER_TEMP/work/EndlessInvok/dist/apk-encrypted/"* . 2>/dev/null || true
+          git add -A
+          git commit -q -m "ci(android): ${TARGET_TAG} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-android >/dev/null 2>&1 || true
+          echo "Synced android status=$JOB_STATUS to private branch ci-release-android"
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/sync-android" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/id_ed25519"
+
+  ios-testflight:
+    name: Build iOS IPA & Upload to TestFlight (macOS 26)
+    needs:
+      - build-and-verify-guest
+      - publish-ota-release
+    if: ${{ inputs.upload_testflight != false }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Select Xcode 26+
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ci-logs"
+          BEST_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V -r | head -n 1 || true)"
+          if [[ -n "$BEST_XCODE" && -d "$BEST_XCODE" ]]; then
+            sudo xcode-select -s "$BEST_XCODE"
+          fi
+          xcodebuild -version >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted OTA Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: verified-signed-ota-bundle-enc
+          path: ${{ runner.temp }}/ota-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt OTA
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
+          INPUT_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >/dev/null 2>&1
+          mkdir -p "$RUNNER_TEMP/work/EndlessInvok/dist/ota"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$RUNNER_TEMP/ota-enc/verified-signed-ota-bundle.tar.gz.enc" \
+            -out "$RUNNER_TEMP/ota-bundle.tar.gz" \
+            -pass env:ENDLESSINVOK_CI_ARTIFACT_KEY
+          tar -xzf "$RUNNER_TEMP/ota-bundle.tar.gz" -C "$RUNNER_TEMP/work/EndlessInvok/dist/ota"
+          rm -f "$RUNNER_TEMP/ota-bundle.tar.gz"
+          node "$RUNNER_TEMP/work/EndlessInvok/scripts/apply_pocket_sdk_ota_overlay.mjs" "$RUNNER_TEMP/work/FPKit/pocket/sdk" >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+
+      - name: Sync Version & Hydrate Signed Pocket Assets
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          TARGET_VER: ${{ needs.build-and-verify-guest.outputs.target_version }}
+          TARGET_BLD: ${{ needs.build-and-verify-guest.outputs.target_build }}
+        run: |
+          set -euo pipefail
+          rm -f flutter/pubspec.lock
+          node -e '
+            const fs = require("fs");
+            const pub = fs.readFileSync("flutter/pubspec.yaml", "utf8").replace(
+              /^version:\s*[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9]+)?\s*$/m,
+              `version: ${process.env.TARGET_VER}+${process.env.TARGET_BLD}`
+            );
+            fs.writeFileSync("flutter/pubspec.yaml", pub);
+          '
+          node scripts/init_mobile_keys.mjs >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+          node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+
+      - name: Import Apple Distribution Certificate & Provisioning Profile
+        id: ios_certs
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BUILD_CERTIFICATE_BASE64:-}" || -z "${BUILD_PROVISION_PROFILE_BASE64:-}" ]]; then
+            echo "has_signing_certs=false" >> "$GITHUB_OUTPUT"
+            echo "Missing iOS signing secrets; falling back to unsigned check" >> "$RUNNER_TEMP/ci-logs/ios.log"
+            exit 0
+          fi
+          echo "has_signing_certs=true" >> "$GITHUB_OUTPUT"
+          KC_PW="${KEYCHAIN_PASSWORD:-shanhai-ci-keychain-pw}"
+          CERTIFICATE_PATH="$RUNNER_TEMP/build_certificate.p12"
+          PP_PATH="$RUNNER_TEMP/build_pp.mobileprovision"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          printf '%s' "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode > "$PP_PATH"
+
+          security create-keychain -p "$KC_PW" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KC_PW" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KEYCHAIN_PATH"
+          EXISTING_KCS="$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KCS
+          security default-keychain -s "$KEYCHAIN_PATH"
+
+          DECODED_PLIST="$RUNNER_TEMP/pp.plist"
+          security cms -D -i "$PP_PATH" > "$DECODED_PLIST"
+          UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' "$DECODED_PLIST")"
+          PROF_NAME="$(/usr/libexec/PlistBuddy -c 'Print Name' "$DECODED_PLIST")"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PP_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${UUID}.mobileprovision"
+          echo "profile_uuid=$UUID" >> "$GITHUB_OUTPUT"
+          echo "profile_name=$PROF_NAME" >> "$GITHUB_OUTPUT"
+          echo "Imported iOS signing certificate and profile"
+
+      - name: Build Signed iOS IPA & Upload to App Store Connect TestFlight
+        if: steps.ios_certs.outputs.has_signing_certs == 'true'
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          IOS_PROVISION_PROFILE_UUID: ${{ steps.ios_certs.outputs.profile_uuid }}
+          IOS_PROVISION_PROFILE_NAME: ${{ steps.ios_certs.outputs.profile_name }}
+        run: |
+          set -euo pipefail
+          ./scripts/release_ios_testflight.sh --skip-pocket >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+          echo "iOS TestFlight build & upload: passed"
+
+      - name: Build Unsigned Runner.app & Verify Pocket C-ABI Symbols (Fallback)
+        if: steps.ios_certs.outputs.has_signing_certs != 'true'
+        working-directory: ${{ runner.temp }}/work/EndlessInvok/flutter
+        run: |
+          set -euo pipefail
+          rm -f pubspec.lock
+          flutter pub get >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+          flutter build ios --release --no-codesign --tree-shake-icons >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+          BIN_PATH="build/ios/iphoneos/Runner.app/Runner"
+          for sym in "_pocket_create" "_pocket_destroy" "_pocket_frame_binary"; do
+            nm -gU "$BIN_PATH" | grep -q "$sym"
+          done
+          echo "Unsigned iOS C-ABI verification: passed"
+
+      - name: Push iOS TestFlight Status & Log to Private EndlessInvok Branch
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-ios"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf '{"job":"ios-testflight","status":"%s","tag":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$TARGET_TAG" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/ios.log" ]]; then
+            tail -n 200 "$RUNNER_TEMP/ci-logs/ios.log" > ios-testflight.log
+          fi
+          git add -A
+          git commit -q -m "ci(ios): ${TARGET_TAG} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ios >/dev/null 2>&1 || true
+          echo "Synced ios status=$JOB_STATUS to private branch ci-release-ios"
+
+      - name: Cleanup Keychain, Profiles, Workspace & Keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" >/dev/null 2>&1 || true
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision || true
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/sync-ios" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/build_certificate.p12" "$RUNNER_TEMP/build_pp.mobileprovision" "$RUNNER_TEMP/pp.plist" "$RUNNER_TEMP/id_ed25519"
