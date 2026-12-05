@@ -84,7 +84,10 @@ jobs:
           echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
           echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
 
-      - name: Run Compliance, Unit Suites & 100-Fusion QA
+      - name: Install Python Pillow & NumPy for Visual Gate Self-Test
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-numpy python3-pil
+
+      - name: Run Compliance, Visual Gate Self-Test, Unit Suites & 100-Fusion QA
         timeout-minutes: 8
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
@@ -92,6 +95,8 @@ jobs:
           LOG="$RUNNER_TEMP/ci-logs/unit.log"
           node scripts/check_pocket_compliance.mjs > "$LOG" 2>&1
           echo "check_pocket_compliance: passed"
+          python3 scripts/verify_v54_visual_gate.py --self-test >> "$LOG" 2>&1
+          echo "verify_v54_visual_gate self-test: passed"
           npm test >> "$LOG" 2>&1
           echo "npm test: passed"
           npm run qa:100 >> "$LOG" 2>&1
@@ -277,6 +282,19 @@ jobs:
           flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
           echo "mobile_simulator_visual_fps_test: passed"
 
+      - name: Enforce v54 A+D Pixel & Anti-Slop Visual Regression Gate
+        timeout-minutes: 3
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
+          python3 -m pip install --quiet --break-system-packages pillow numpy || python3 -m pip install --quiet pillow numpy
+          python3 scripts/verify_v54_visual_gate.py \
+            --flutter-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+            --pocket-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-shots" \
+            --out-dir "$RUNNER_TEMP/work/EndlessInvok/artifacts/visual-gate" >> "$LOG" 2>&1
+          echo "verify_v54_visual_gate: passed"
+
       - name: Push E2E Status, Logs & Diagnostics to Private EndlessInvok Branch
         if: always() && steps.src.outputs.sha != ''
         env:
@@ -298,7 +316,7 @@ jobs:
           if [[ -f "$RUNNER_TEMP/ci-logs/e2e.log" ]]; then
             tail -n 320 "$RUNNER_TEMP/ci-logs/e2e.log" > e2e.log
           fi
-          for dir in pocket-e2e-shots flutter-host-shots pocket-e2e-failure; do
+          for dir in pocket-e2e-shots flutter-host-shots visual-gate pocket-e2e-failure; do
             if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" ]]; then
               cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" "$STAGE/artifacts/$dir"
             fi
