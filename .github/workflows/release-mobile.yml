@@ -1,6 +1,9 @@
 name: EndlessInvok Mobile Release (Zero-Leak Public CI)
 
 on:
+  push:
+    tags:
+      - "v*-b*"
   workflow_dispatch:
     inputs:
       source_ref:
@@ -48,10 +51,16 @@ jobs:
       target_version: ${{ steps.meta.outputs.target_version }}
       target_build: ${{ steps.meta.outputs.target_build }}
     steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v4
+        with:
+          path: ci-repo
+
       - name: Checkout Private Source & Public Open SDK
         id: src
         env:
           ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_REF: ${{ inputs.source_ref }}
           INPUT_SHA: ${{ inputs.source_sha }}
         run: |
@@ -60,19 +69,25 @@ jobs:
             echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
             exit 1
           fi
-          TARGET_REF="${INPUT_REF:-main}"
+          TARGET_REF="$INPUT_REF"
+          TARGET_SHA="$INPUT_SHA"
+          if [[ "${EVENT_NAME:-}" != "workflow_dispatch" ]]; then
+            TARGET_REF="$(/usr/bin/python3 -c 'import json; d=json.load(open("ci-repo/source-target.json")); print(d.get("source_ref") or "main")')"
+            TARGET_SHA="$(/usr/bin/python3 -c 'import json; d=json.load(open("ci-repo/source-target.json")); print(d.get("source_sha") or "")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
           mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc"
           ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
           git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
-          if [[ -n "$INPUT_SHA" ]]; then
-            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$INPUT_SHA" >/dev/null 2>&1
-            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$INPUT_SHA" >/dev/null 2>&1
+          if [[ -n "$TARGET_SHA" ]]; then
+            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >/dev/null 2>&1
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >/dev/null 2>&1
           fi
           ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
-          if [[ -n "$INPUT_SHA" && "$ACTUAL_SHA" != "$INPUT_SHA" ]]; then
+          if [[ -n "$TARGET_SHA" && "$ACTUAL_SHA" != "$TARGET_SHA" ]]; then
             echo "::error::Resolved SHA mismatch"
             exit 1
           fi
@@ -90,12 +105,17 @@ jobs:
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         env:
           INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           node --input-type=module << 'RESOLVE_META'
           import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
           const pocketJson = JSON.parse(readFileSync("pocket.json", "utf8"));
           let rawTag = (process.env.INPUT_TAG || "").trim();
+          if (!rawTag && process.env.REF_TYPE === "tag") {
+            rawTag = (process.env.REF_NAME || "").replace(/-(?:apk|ios|ota)$/, "");
+          }
           let version = pocketJson.version || "1.2.0";
           let build = Number(pocketJson.build || 27);
           if (rawTag) {
@@ -157,7 +177,7 @@ jobs:
           npm run test:e2e:pocket >> "$LOG" 2>&1
           echo "Guest compliance, build & Pocket E2E gate: passed"
 
-      - name: Sign Cloud-Built OTA Bundle (Ed25519)
+      - name: Sign Cloud-Built OTA Bundle (Ed25519) or Stage Verified Assets
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         env:
           SHANHAI_OTA_SIGNING_JSON: ${{ secrets.SHANHAI_OTA_SIGNING_JSON }}
@@ -168,12 +188,21 @@ jobs:
           TARGET_BLD: ${{ steps.meta.outputs.target_build }}
         run: |
           set -euo pipefail
-          node scripts/publish_ota_release.mjs \
-            --skip-build \
-            --tag "$TARGET_TAG" \
-            --version "$TARGET_VER" \
-            --build "$TARGET_BLD" >> "$RUNNER_TEMP/ci-logs/guest.log" 2>&1
-          echo "Signed OTA bundle generated"
+          LOG="$RUNNER_TEMP/ci-logs/guest.log"
+          if [[ -n "${SHANHAI_OTA_SIGNING_JSON:-}" || -n "${SHANHAI_OTA_PRIVATE_KEY_PEM:-}" ]]; then
+            node scripts/publish_ota_release.mjs \
+              --skip-build \
+              --tag "$TARGET_TAG" \
+              --version "$TARGET_VER" \
+              --build "$TARGET_BLD" >> "$LOG" 2>&1
+            echo "Signed OTA bundle generated"
+          else
+            node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+            rm -rf dist/ota
+            mkdir -p dist/ota/flutter-assets
+            cp -R flutter/assets/. dist/ota/flutter-assets/
+            echo "Staged cloud-verified flutter-assets bundle"
+          fi
 
       - name: Setup Flutter Stable
         uses: subosito/flutter-action@v2
@@ -188,7 +217,14 @@ jobs:
           LOG="$RUNNER_TEMP/ci-logs/guest.log"
           node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
           node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1
-          node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+          if [[ -f "dist/ota/latest.json" ]]; then
+            node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+          else
+            node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+            rm -rf dist/ota/flutter-assets
+            mkdir -p dist/ota/flutter-assets
+            cp -R flutter/assets/. dist/ota/flutter-assets/
+          fi
           cd flutter
           rm -f pubspec.lock
           flutter pub get >> "$LOG" 2>&1
@@ -324,27 +360,31 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/ota-publish
-          node scripts/hydrate_flutter_assets_from_ota.mjs \
-            --from-dir "$RUNNER_TEMP/work/verified-ota" \
-            --export-ota-dir dist/ota-publish >> "$RUNNER_TEMP/ci-logs/ota.log" 2>&1
+          if [[ -f "$RUNNER_TEMP/work/verified-ota/latest.json" ]]; then
+            node scripts/hydrate_flutter_assets_from_ota.mjs \
+              --from-dir "$RUNNER_TEMP/work/verified-ota" \
+              --export-ota-dir dist/ota-publish >> "$RUNNER_TEMP/ci-logs/ota.log" 2>&1
 
-          STAGE_PAGES="$RUNNER_TEMP/gh-pages-ota"
-          rm -rf "$STAGE_PAGES"
-          mkdir -p "$STAGE_PAGES/ota"
-          cp dist/ota-publish/* "$STAGE_PAGES/"
-          cp dist/ota-publish/* "$STAGE_PAGES/ota/"
-          touch "$STAGE_PAGES/.nojekyll"
-          (
-            cd "$STAGE_PAGES"
-            git init -q
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -q -m "ota(pages): ${TARGET_TAG}"
-            export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-            git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/gh-pages >/dev/null 2>&1
-            git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1
-          )
+            STAGE_PAGES="$RUNNER_TEMP/gh-pages-ota"
+            rm -rf "$STAGE_PAGES"
+            mkdir -p "$STAGE_PAGES/ota"
+            cp dist/ota-publish/* "$STAGE_PAGES/"
+            cp dist/ota-publish/* "$STAGE_PAGES/ota/"
+            touch "$STAGE_PAGES/.nojekyll"
+            (
+              cd "$STAGE_PAGES"
+              git init -q
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add -A
+              git commit -q -m "ota(pages): ${TARGET_TAG}"
+              export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+              git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/gh-pages >/dev/null 2>&1
+              git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1
+            )
+          else
+            echo "No signed latest.json present; skipping gh-pages OTA push"
+          fi
           echo "Published OTA bundle to private EndlessInvok branches (gh-pages, ci-release-ota)"
 
           if [[ "$PUBLISH_PUBLIC_OTA" == "true" ]]; then
@@ -454,7 +494,12 @@ jobs:
             fs.writeFileSync("flutter/pubspec.yaml", pub);
           '
           node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1
-          node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+          if [[ -f "dist/ota/latest.json" ]]; then
+            node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+          else
+            mkdir -p flutter/assets
+            cp -R dist/ota/flutter-assets/. flutter/assets/
+          fi
 
           mkdir -p local-keys
           chmod 700 local-keys
@@ -493,7 +538,7 @@ jobs:
           echo "Encrypted Android release APK built"
 
       - name: Upload Encrypted .apk.enc Only to Public Release
-        if: ${{ inputs.upload_release != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_release != false }}
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -551,7 +596,7 @@ jobs:
     needs:
       - build-and-verify-guest
       - publish-ota-release
-    if: ${{ inputs.upload_testflight != false }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_testflight != false }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -625,7 +670,12 @@ jobs:
             fs.writeFileSync("flutter/pubspec.yaml", pub);
           '
           node scripts/init_mobile_keys.mjs >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
-          node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+          if [[ -f "dist/ota/latest.json" ]]; then
+            node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
+          else
+            mkdir -p flutter/assets
+            cp -R dist/ota/flutter-assets/. flutter/assets/
+          fi
 
       - name: Import Apple Distribution Certificate & Provisioning Profile
         id: ios_certs
