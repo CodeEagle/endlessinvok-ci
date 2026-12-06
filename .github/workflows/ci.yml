@@ -101,6 +101,8 @@ jobs:
           echo "npm test: passed"
           npm run qa:100 >> "$LOG" 2>&1
           echo "npm run qa:100: passed"
+          npm run qa:v56 >> "$LOG" 2>&1
+          echo "npm run qa:v56: passed"
 
       - name: Push Unit Status & Logs to Private EndlessInvok Branch
         if: always() && steps.src.outputs.sha != ''
