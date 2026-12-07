@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       publish_ota_mirror:
-        description: "同步已签名 OTA 热更包到公开镜像仓库 CodeEagle/endlessinvok-releases（Releases + Pages，不含源码）"
+        description: "同步已签名 OTA 热更包到公开镜像仓库 CodeEagle/endlessinvok-releases（仅 GitHub Releases，禁用 GitHub Pages，不含源码）"
         type: boolean
         default: true
       upload_testflight:
@@ -63,7 +63,7 @@ on:
         type: boolean
         default: false
       publish_ota_mirror:
-        description: "同步已签名 OTA 热更包到公开镜像仓库 CodeEagle/endlessinvok-releases（Releases + Pages，不含源码）"
+        description: "同步已签名 OTA 热更包到公开镜像仓库 CodeEagle/endlessinvok-releases（仅 GitHub Releases，禁用 GitHub Pages，不含源码）"
         type: boolean
         default: true
       upload_testflight:
@@ -427,21 +427,22 @@ jobs:
               --from-dir "$RUNNER_TEMP/work/verified-ota" \
               --export-ota-dir dist/ota-publish >> "$RUNNER_TEMP/ci-logs/ota.log" 2>&1
 
-            STAGE_PAGES="$RUNNER_TEMP/gh-pages-ota"
-            rm -rf "$STAGE_PAGES"
-            mkdir -p "$STAGE_PAGES/ota"
-            cp dist/ota-publish/* "$STAGE_PAGES/"
-            cp dist/ota-publish/* "$STAGE_PAGES/ota/"
-            touch "$STAGE_PAGES/.nojekyll"
+            STAGE_AUDIT="$RUNNER_TEMP/ci-release-ota-meta"
+            rm -rf "$STAGE_AUDIT"
+            mkdir -p "$STAGE_AUDIT"
+            cp dist/ota-publish/latest.json "$STAGE_AUDIT/latest.json"
+            if [[ -f dist/ota-publish/ota-release-notes.json ]]; then
+              cp dist/ota-publish/ota-release-notes.json "$STAGE_AUDIT/ota-release-notes.json"
+            fi
+            printf '%s\n' "$TARGET_TAG" > "$STAGE_AUDIT/release-tag.txt"
             (
-              cd "$STAGE_PAGES"
+              cd "$STAGE_AUDIT"
               git init -q
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git add -A
-              git commit -q -m "ota(pages): ${TARGET_TAG}"
+              git commit -q -m "ota(meta): ${TARGET_TAG}"
               export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-              git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/gh-pages >/dev/null 2>&1
               git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1
             )
 
@@ -452,11 +453,20 @@ jobs:
               fi
               printf '%s\n' "$ENDLESSINVOK_RELEASES_SSH_KEY" > "$RUNNER_TEMP/id_releases_ed25519"
               chmod 600 "$RUNNER_TEMP/id_releases_ed25519"
+              BUNDLE_PATH="$(find dist/ota-publish -maxdepth 1 -type f -name 'shanhai-ota-bundle-*.zip' | head -n 1 || true)"
+              if [[ -z "$BUNDLE_PATH" || ! -f "$BUNDLE_PATH" ]]; then
+                echo "::error::Missing shanhai-ota-bundle-*.zip in dist/ota-publish"
+                exit 1
+              fi
               MIRROR_STAGE="$RUNNER_TEMP/public-ota-mirror"
               rm -rf "$MIRROR_STAGE"
-              mkdir -p "$MIRROR_STAGE/ota" "$MIRROR_STAGE/.github/workflows"
-              cp dist/ota-publish/* "$MIRROR_STAGE/ota/"
-              touch "$MIRROR_STAGE/.nojekyll"
+              mkdir -p "$MIRROR_STAGE/ota-stage" "$MIRROR_STAGE/.github/workflows"
+              cp dist/ota-publish/latest.json "$MIRROR_STAGE/ota-stage/latest.json"
+              if [[ -f dist/ota-publish/ota-release-notes.json ]]; then
+                cp dist/ota-publish/ota-release-notes.json "$MIRROR_STAGE/ota-stage/ota-release-notes.json"
+              fi
+              printf '%s\n' "$TARGET_TAG" > "$MIRROR_STAGE/ota-stage/release-tag.txt"
+              split -b 40m -d -a 3 "$BUNDLE_PATH" "$MIRROR_STAGE/ota-stage/$(basename "$BUNDLE_PATH").part."
               cp "$GITHUB_WORKSPACE/templates/sync-ota-release.yml" "$MIRROR_STAGE/.github/workflows/sync-ota-release.yml"
               if ! grep -Fq 'secrets.GITHUB_TOKEN' "$MIRROR_STAGE/.github/workflows/sync-ota-release.yml"; then
                 echo "::error::sync-ota-release.yml template missing literal secrets.GITHUB_TOKEN expression"
@@ -472,18 +482,16 @@ jobs:
                 git config user.name "github-actions[bot]"
                 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                 git add -A
-                git commit -q -m "ota(mirror): ${TARGET_TAG}"
-                git tag -f "${TARGET_TAG}"
+                git commit -q -m "ota(stage): ${TARGET_TAG}"
                 export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_releases_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-                git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/gh-pages
-                git push -f git@github.com:CodeEagle/endlessinvok-releases.git "refs/tags/${TARGET_TAG}"
+                git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/ota-stage
               )
-              echo "Published signed OTA mirror to CodeEagle/endlessinvok-releases (gh-pages + tag ${TARGET_TAG})"
+              echo "Pushed signed OTA chunks to CodeEagle/endlessinvok-releases ota-stage for Release ${TARGET_TAG}"
             fi
           else
-            echo "No signed latest.json present; skipping gh-pages OTA push"
+            echo "No signed latest.json present; skipping OTA Release sync"
           fi
-          echo "Published OTA bundle to private EndlessInvok branches (gh-pages, ci-release-ota)"
+          echo "Published OTA metadata audit to private EndlessInvok branch (ci-release-ota)"
 
           if [[ "$PUBLISH_PUBLIC_OTA" == "true" ]]; then
             printf '## EndlessInvok %s OTA\n' "$TARGET_TAG" > dist/release-notes.md
@@ -501,7 +509,7 @@ jobs:
       - name: Cleanup Private Workspace & Keys
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/gh-pages-ota" "$RUNNER_TEMP/public-ota-mirror" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/id_ed25519" "$RUNNER_TEMP/id_releases_ed25519"
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/gh-pages-ota" "$RUNNER_TEMP/ci-release-ota-meta" "$RUNNER_TEMP/public-ota-mirror" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/id_ed25519" "$RUNNER_TEMP/id_releases_ed25519"
 
   android-encrypted-release:
     name: Build & Encrypt Android Release APK -> Private Branch & Encrypted Release

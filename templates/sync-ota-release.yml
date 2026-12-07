@@ -2,12 +2,12 @@ name: Sync Signed OTA Release
 
 on:
   push:
-    tags:
-      - "v*-b*"
+    branches:
+      - ota-stage
   workflow_dispatch:
     inputs:
       tag:
-        description: "OTA release tag (e.g. v1.2.0-b36)"
+        description: "OTA release tag (e.g. v1.2.0-b38)"
         required: false
         default: ""
         type: string
@@ -25,55 +25,154 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout Tagged OTA Tree
+      - name: Checkout Staged OTA Chunks
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ota-stage
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v5
         with:
           node-version: "24"
 
-      - name: Verify Manifest & Build Release Notes
+      - name: Reassemble, Verify Signed OTA Archive & Unpack Assets
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          TARGET_TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-          if [[ -z "$TARGET_TAG" || "$TARGET_TAG" == "main" || "$TARGET_TAG" == "gh-pages" ]]; then
-            echo "::error::Invalid target release tag: ${TARGET_TAG:-<empty>}"
-            exit 1
-          fi
-          if [[ ! -f "ota/latest.json" ]]; then
-            echo "::error::Missing ota/latest.json in checked-out ref ${TARGET_TAG}"
-            exit 1
-          fi
-          node - "$TARGET_TAG" "$RUNNER_TEMP/release-notes.md" << 'NODE'
+          RELEASE_ASSETS_DIR="$RUNNER_TEMP/release-assets"
+          rm -rf "$RELEASE_ASSETS_DIR"
+          mkdir -p "$RELEASE_ASSETS_DIR"
+
+          node - "$RELEASE_ASSETS_DIR" "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/resolved-tag.txt" << 'NODE'
+          const crypto = require("node:crypto");
           const fs = require("node:fs");
-          const [tag, notesPath] = process.argv.slice(2);
-          const manifest = JSON.parse(fs.readFileSync("ota/latest.json", "utf8"));
+          const path = require("node:path");
+          const zlib = require("node:zlib");
+
+          const [outDir, notesPath, tagOutPath] = process.argv.slice(2);
+          const stageDir = "ota-stage";
+          const inputTag = String(process.env.INPUT_TAG || "").trim();
+          const stagedTagPath = path.join(stageDir, "release-tag.txt");
+          const fileTag = fs.existsSync(stagedTagPath) ? fs.readFileSync(stagedTagPath, "utf8").trim() : "";
+          const tag = inputTag || fileTag;
+          if (!/^v[0-9]+\.[0-9]+\.[0-9]+-b[0-9]+$/.test(tag)) {
+            throw new Error(`Invalid target release tag: ${tag || "<empty>"}`);
+          }
+
+          const latestSrc = path.join(stageDir, "latest.json");
+          if (!fs.existsSync(latestSrc)) {
+            throw new Error(`Missing ${latestSrc}`);
+          }
+          const manifest = JSON.parse(fs.readFileSync(latestSrc, "utf8"));
           const payload = JSON.parse(Buffer.from(manifest.payload, "base64").toString("utf8"));
           const version = String(payload.version || "");
           const build = Number(payload.build || 0);
           const keyId = String(manifest.keyId || "");
           const bundleUrl = String(payload.bundle?.url || "");
+          const bundleSize = Number(payload.bundle?.size || 0);
           const bundleSha = String(payload.bundle?.sha256 || "");
-          const fileCount = Array.isArray(payload.files) ? payload.files.length : 0;
-          if (!version || !build || !bundleUrl || fileCount === 0) {
-            throw new Error(`Incomplete signed manifest payload: version=${version} build=${build} bundle=${bundleUrl} files=${fileCount}`);
+          const files = Array.isArray(payload.files) ? payload.files : [];
+          if (!version || !build || !bundleUrl || !bundleSize || !bundleSha || files.length === 0) {
+            throw new Error(
+              `Incomplete signed manifest payload: version=${version} build=${build} bundle=${bundleUrl} size=${bundleSize} files=${files.length}`,
+            );
           }
+          if (path.basename(bundleUrl) !== bundleUrl) {
+            throw new Error(`Invalid flat bundle filename: ${bundleUrl}`);
+          }
+
+          const partPrefix = `${bundleUrl}.part.`;
+          const partNames = fs
+            .readdirSync(stageDir)
+            .filter((name) => name.startsWith(partPrefix))
+            .sort();
+          if (partNames.length === 0) {
+            throw new Error(`No staged bundle parts found matching ${stageDir}/${partPrefix}*`);
+          }
+          const zipBytes = Buffer.concat(partNames.map((name) => fs.readFileSync(path.join(stageDir, name))));
+          const actualZipSha = crypto.createHash("sha256").update(zipBytes).digest("hex");
+          if (zipBytes.byteLength !== bundleSize || actualZipSha !== bundleSha) {
+            throw new Error(
+              `Reassembled bundle checksum/size mismatch: got size=${zipBytes.byteLength} sha=${actualZipSha}, expected size=${bundleSize} sha=${bundleSha}`,
+            );
+          }
+          fs.writeFileSync(path.join(outDir, bundleUrl), zipBytes);
+
+          const ZIP_EOCD_SIG = 0x06054b50;
+          const ZIP_CENTRAL_HEADER_SIG = 0x02014b50;
+          let eocdOffset = -1;
+          for (let off = zipBytes.length - 22; off >= Math.max(0, zipBytes.length - 65557); off--) {
+            if (zipBytes.readUInt32LE(off) === ZIP_EOCD_SIG) {
+              eocdOffset = off;
+              break;
+            }
+          }
+          if (eocdOffset < 0) {
+            throw new Error("Invalid flat OTA zip: missing EOCD signature");
+          }
+          const entryCount = zipBytes.readUInt16LE(eocdOffset + 10);
+          const centralOffset = zipBytes.readUInt32LE(eocdOffset + 16);
+          const zipEntries = new Map();
+          let cursor = centralOffset;
+          for (let i = 0; i < entryCount; i++) {
+            if (zipBytes.readUInt32LE(cursor) !== ZIP_CENTRAL_HEADER_SIG) {
+              throw new Error(`Invalid ZIP central directory header at index ${i}`);
+            }
+            const method = zipBytes.readUInt16LE(cursor + 10);
+            const compSize = zipBytes.readUInt32LE(cursor + 20);
+            const uncompSize = zipBytes.readUInt32LE(cursor + 24);
+            const nameLen = zipBytes.readUInt16LE(cursor + 28);
+            const extraLen = zipBytes.readUInt16LE(cursor + 30);
+            const commentLen = zipBytes.readUInt16LE(cursor + 32);
+            const localOffset = zipBytes.readUInt32LE(cursor + 42);
+            const entryName = zipBytes.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+            const localNameLen = zipBytes.readUInt16LE(localOffset + 26);
+            const localExtraLen = zipBytes.readUInt16LE(localOffset + 28);
+            const dataOffset = localOffset + 30 + localNameLen + localExtraLen;
+            const compSlice = zipBytes.subarray(dataOffset, dataOffset + compSize);
+            const raw = method === 0 ? Buffer.from(compSlice) : zlib.inflateRawSync(compSlice);
+            if (raw.byteLength !== uncompSize) {
+              throw new Error(`Uncompressed size mismatch for ZIP entry ${entryName}`);
+            }
+            zipEntries.set(entryName, raw);
+            cursor += 46 + nameLen + extraLen + commentLen;
+          }
+
+          for (const f of files) {
+            const fname = String(f.url || "");
+            if (!fname || path.basename(fname) !== fname) {
+              throw new Error(`Invalid flat OTA asset name: ${fname}`);
+            }
+            const raw = zipEntries.get(fname);
+            if (!raw) {
+              throw new Error(`Missing declared asset in OTA zip: ${fname}`);
+            }
+            const actualSha = crypto.createHash("sha256").update(raw).digest("hex");
+            if (raw.byteLength !== Number(f.size) || actualSha !== String(f.sha256)) {
+              throw new Error(`Extracted asset checksum/size mismatch: ${fname}`);
+            }
+            fs.writeFileSync(path.join(outDir, fname), raw);
+          }
+
+          fs.copyFileSync(latestSrc, path.join(outDir, "latest.json"));
+          const notesSrc = path.join(stageDir, "ota-release-notes.json");
+          if (fs.existsSync(notesSrc)) {
+            fs.copyFileSync(notesSrc, path.join(outDir, "ota-release-notes.json"));
+          }
+
           const lines = [
             `## EndlessInvok Signed OTA ${tag}`,
             "",
             `- **Version**: \`${version}\` (Build \`#${build}\`)`,
             `- **Key ID**: \`${keyId}\``,
+            `- **Manifest Endpoint**: \`https://github.com/CodeEagle/endlessinvok-releases/releases/latest/download/latest.json\``,
             `- **Bundle**: \`${bundleUrl}\` (\`sha256:${bundleSha}\`)`,
-            `- **Referenced Files**: ${fileCount}`,
+            `- **Referenced Files**: ${files.length}`,
           ];
-          if (fs.existsSync("ota/ota-release-notes.json")) {
-            const notesObj = JSON.parse(fs.readFileSync("ota/ota-release-notes.json", "utf8"));
+          if (fs.existsSync(notesSrc)) {
+            const notesObj = JSON.parse(fs.readFileSync(notesSrc, "utf8"));
             if (typeof notesObj.body === "string" && notesObj.body.trim()) {
               lines.push("", notesObj.body.trim());
             } else if (typeof notesObj.summary === "string" && notesObj.summary.trim()) {
@@ -81,7 +180,10 @@ jobs:
             }
           }
           fs.writeFileSync(notesPath, lines.join("\n") + "\n");
+          fs.writeFileSync(tagOutPath, tag);
           NODE
+
+          TARGET_TAG="$(cat "$RUNNER_TEMP/resolved-tag.txt")"
           echo "target_tag=${TARGET_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Atomic Draft-then-Publish Latest Release
@@ -91,9 +193,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          FILES=(ota/*)
+          FILES=("$RUNNER_TEMP/release-assets"/*)
           if [[ ${#FILES[@]} -eq 0 ]]; then
-            echo "::error::No files found in ota/"
+            echo "::error::No files found in release-assets/"
             exit 1
           fi
           if gh release view "$TARGET_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
@@ -108,6 +210,7 @@ jobs:
           else
             gh release create "$TARGET_TAG" "${FILES[@]}" \
               --repo "${{ github.repository }}" \
+              --target main \
               --draft \
               --title "EndlessInvok OTA ${TARGET_TAG}" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
@@ -117,3 +220,10 @@ jobs:
               --prerelease=false \
               --latest
           fi
+
+      - name: Cleanup Temporary ota-stage Branch
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/ota-stage" >/dev/null 2>&1 || true

@@ -5,8 +5,8 @@ Public GitHub Actions runner repository for private `CodeEagle/EndlessInvok` (ze
 ## Security & Confidentiality Design
 - No `pull_request` / `pull_request_target` triggers; runs only on `push` to `main` (`source-target.json` / workflow changes) or explicit `workflow_dispatch`.
 - Private source is cloned ephemerally via `ENDLESSINVOK_SOURCE_SSH_KEY` into `$RUNNER_TEMP/work` and deleted in `if: always()` cleanup steps.
-- Build/test logs, screenshots, and failure diagnostics are pushed back exclusively to private `CodeEagle/EndlessInvok` orphan branches (`ci-unit-status`, `ci-e2e-status`, `ci-synthesis-qa`, `ci-release-guest`, `ci-release-android`, `ci-release-ios`, `gh-pages`, `ci-release-ota`).
-- Inter-job OTA bundles are encrypted with AES-256-CBC (`ENDLESSINVOK_CI_ARTIFACT_KEY`). Public Releases on `endlessinvok-ci` contain only encrypted `.apk.enc` metadata/payloads (unless `publish_public_ota=true`). Signed OTA deliverables are automatically synced to public mirror `CodeEagle/endlessinvok-releases` (GitHub Pages + Latest Release, zero source code).
+- Build/test logs, screenshots, and failure diagnostics are pushed back exclusively to private `CodeEagle/EndlessInvok` orphan branches (`ci-unit-status`, `ci-e2e-status`, `ci-synthesis-qa`, `ci-release-guest`, `ci-release-android`, `ci-release-ios`, `ci-release-ota` metadata audit only).
+- Inter-job OTA bundles are encrypted with AES-256-CBC (`ENDLESSINVOK_CI_ARTIFACT_KEY`). Public Releases on `endlessinvok-ci` contain only encrypted `.apk.enc` metadata/payloads (unless `publish_public_ota=true`). Signed OTA deliverables are automatically published to public mirror `CodeEagle/endlessinvok-releases` via **GitHub Releases only** (GitHub Pages disabled, zero source code).
 
 ## Workflows
 - `.github/workflows/ci.yml`: Static compliance, unit suite, 100-fusion QA, Cloud QJBC/PAK build, Pocket E2E, and Flutter host gate.
