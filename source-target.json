@@ -1,4 +1,7 @@
 {
   "source_ref": "main",
-  "source_sha": "403b8e44ec78b41deed72ae39fe55af2ecf857a6"
+  "source_sha": "b396d9a53bb6fa1c6976bf067d1e7a8d96d1c5aa",
+  "last_released_sha": "b396d9a53bb6fa1c6976bf067d1e7a8d96d1c5aa",
+  "last_release_tag": "v1.2.0-b36",
+  "updated_at": "2026-12-07T04:53:18.819Z"
 }
