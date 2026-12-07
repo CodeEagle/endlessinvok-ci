@@ -128,5 +128,6 @@ jobs:
       release_tag: "${{ needs.check-main.outputs.release_tag }}"
       upload_release: true
       publish_public_ota: false
+      publish_ota_mirror: true
       upload_testflight: true
     secrets: inherit
