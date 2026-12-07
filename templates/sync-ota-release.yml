@@ -23,7 +23,7 @@ jobs:
   publish-latest-release:
     name: Publish Signed OTA Assets to Latest GitHub Release
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout Staged OTA Chunks
         uses: actions/checkout@v5
@@ -190,36 +190,247 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_TAG: ${{ steps.meta.outputs.target_tag }}
+          TARGET_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          FILES=("$RUNNER_TEMP/release-assets"/*)
-          if [[ ${#FILES[@]} -eq 0 ]]; then
-            echo "::error::No files found in release-assets/"
-            exit 1
-          fi
-          if gh release view "$TARGET_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TARGET_TAG" "${FILES[@]}" --repo "${{ github.repository }}" --clobber
-            gh release edit "$TARGET_TAG" \
-              --repo "${{ github.repository }}" \
-              --draft=false \
-              --prerelease=false \
-              --latest \
-              --title "EndlessInvok OTA ${TARGET_TAG}" \
-              --notes-file "$RUNNER_TEMP/release-notes.md"
-          else
-            gh release create "$TARGET_TAG" "${FILES[@]}" \
-              --repo "${{ github.repository }}" \
-              --target main \
-              --draft \
-              --title "EndlessInvok OTA ${TARGET_TAG}" \
-              --notes-file "$RUNNER_TEMP/release-notes.md"
-            gh release edit "$TARGET_TAG" \
-              --repo "${{ github.repository }}" \
-              --draft=false \
-              --prerelease=false \
-              --latest
-          fi
+          node - "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/release-notes.md" << 'UPLOAD_NODE'
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const [assetsDir, notesFile] = process.argv.slice(2);
+          const tag = String(process.env.TARGET_TAG || "").trim();
+          const repo = String(process.env.TARGET_REPO || "").trim();
+          const token = String(process.env.GH_TOKEN || "").trim();
+          if (!tag || !repo || !token) {
+            throw new Error("Missing TARGET_TAG, TARGET_REPO, or GH_TOKEN");
+          }
+
+          const localFiles = fs
+            .readdirSync(assetsDir)
+            .filter((name) => fs.statSync(path.join(assetsDir, name)).isFile())
+            .sort();
+          if (localFiles.length === 0) {
+            throw new Error(`No files found in ${assetsDir}`);
+          }
+
+          const gh = (args) =>
+            execFileSync("gh", args, {
+              encoding: "utf8",
+              env: { ...process.env, GH_TOKEN: token },
+            }).trim();
+
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+          let releaseId = "";
+          try {
+            releaseId = gh([
+              "release",
+              "view",
+              tag,
+              "--repo",
+              repo,
+              "--json",
+              "databaseId",
+              "--jq",
+              ".databaseId",
+            ]);
+          } catch {
+            gh([
+              "release",
+              "create",
+              tag,
+              "--repo",
+              repo,
+              "--target",
+              "main",
+              "--draft",
+              "--title",
+              `EndlessInvok OTA ${tag}`,
+              "--notes-file",
+              notesFile,
+            ]);
+            releaseId = gh([
+              "release",
+              "view",
+              tag,
+              "--repo",
+              repo,
+              "--json",
+              "databaseId",
+              "--jq",
+              ".databaseId",
+            ]);
+          }
+          if (!/^\d+$/.test(releaseId)) {
+            throw new Error(`Failed to resolve numeric releaseId for ${tag}: ${releaseId}`);
+          }
+
+          async function apiJson(url, opts = {}) {
+            const res = await fetch(url, {
+              ...opts,
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+                "User-Agent": "endlessinvok-ota-sync",
+                ...(opts.headers || {}),
+              },
+            });
+            const text = await res.text();
+            return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null, text };
+          }
+
+          async function listRemoteAssets() {
+            const map = new Map();
+            for (let page = 1; page <= 20; page++) {
+              const res = await apiJson(
+                `https://api.github.com/repos/${repo}/releases/${releaseId}/assets?per_page=100&page=${page}`,
+              );
+              if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
+                throw new Error(`Failed listing assets page ${page}: HTTP ${res.status} ${res.text}`);
+              }
+              for (const asset of res.body) {
+                map.set(asset.name, asset);
+              }
+              if (res.body.length < 100) break;
+            }
+            return map;
+          }
+
+          async function deleteRemoteAsset(assetId) {
+            const res = await fetch(
+              `https://api.github.com/repos/${repo}/releases/assets/${assetId}`,
+              {
+                method: "DELETE",
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  Accept: "application/vnd.github+json",
+                  "User-Agent": "endlessinvok-ota-sync",
+                },
+              },
+            );
+            if (res.status !== 204 && res.status !== 404) {
+              throw new Error(`Failed deleting stale/partial asset ${assetId}: HTTP ${res.status}`);
+            }
+          }
+
+          const BACKOFF_MS = [15000, 30000, 60000, 90000, 120000, 120000];
+
+          async function main() {
+            let remoteMap = await listRemoteAssets();
+            let skipped = 0;
+            let uploaded = 0;
+
+            for (let idx = 0; idx < localFiles.length; idx++) {
+              const name = localFiles[idx];
+              const fullPath = path.join(assetsDir, name);
+              const bytes = fs.readFileSync(fullPath);
+
+              const existing = remoteMap.get(name);
+              if (
+                existing &&
+                existing.state === "uploaded" &&
+                Number(existing.size) === bytes.byteLength
+              ) {
+                skipped++;
+                continue;
+              }
+              if (existing) {
+                await deleteRemoteAsset(existing.id);
+                remoteMap.delete(name);
+              }
+
+              let done = false;
+              let lastErr = null;
+              for (let attempt = 0; attempt <= BACKOFF_MS.length; attempt++) {
+                const uploadUrl = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(name)}`;
+                const res = await fetch(uploadUrl, {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    Accept: "application/vnd.github+json",
+                    "User-Agent": "endlessinvok-ota-sync",
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": String(bytes.byteLength),
+                  },
+                  body: bytes,
+                });
+                const bodyText = await res.text();
+                if (res.status >= 200 && res.status < 300) {
+                  done = true;
+                  uploaded++;
+                  break;
+                }
+                lastErr = `HTTP ${res.status}: ${bodyText.slice(0, 300)}`;
+                // Reconcile remote state (handles 422 already_exists or partial starter upload)
+                remoteMap = await listRemoteAssets();
+                const after = remoteMap.get(name);
+                if (after && after.state === "uploaded" && Number(after.size) === bytes.byteLength) {
+                  done = true;
+                  uploaded++;
+                  break;
+                }
+                if (after) {
+                  await deleteRemoteAsset(after.id);
+                  remoteMap.delete(name);
+                }
+                if (attempt >= BACKOFF_MS.length) break;
+                const retryAfterSec = Number(res.headers.get("retry-after") || "0");
+                const waitMs = Math.max(
+                  BACKOFF_MS[attempt],
+                  Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 0,
+                );
+                console.log(
+                  `[ota-sync] Throttled/retry (${idx + 1}/${localFiles.length} ${name}): ${lastErr}; waiting ${Math.round(waitMs / 1000)}s`,
+                );
+                await sleep(waitMs);
+              }
+              if (!done) {
+                throw new Error(`Failed uploading ${name} after retries: ${lastErr}`);
+              }
+              if ((uploaded + skipped) % 25 === 0 || idx === localFiles.length - 1) {
+                console.log(
+                  `[ota-sync] Progress ${idx + 1}/${localFiles.length} (uploaded=${uploaded}, skipped=${skipped})`,
+                );
+              }
+              if (idx < localFiles.length - 1) {
+                await sleep(450);
+              }
+            }
+
+            const finalRemote = await listRemoteAssets();
+            for (const name of localFiles) {
+              const st = fs.statSync(path.join(assetsDir, name));
+              const asset = finalRemote.get(name);
+              if (!asset || asset.state !== "uploaded" || Number(asset.size) !== st.size) {
+                throw new Error(`Post-upload verification failed for ${name}`);
+              }
+            }
+
+            gh([
+              "release",
+              "edit",
+              tag,
+              "--repo",
+              repo,
+              "--draft=false",
+              "--prerelease=false",
+              "--latest",
+              "--title",
+              `EndlessInvok OTA ${tag}`,
+              "--notes-file",
+              notesFile,
+            ]);
+            console.log(
+              `[ota-sync] Published ${tag} (${localFiles.length} verified assets) as Latest`,
+            );
+          }
+
+          main().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          UPLOAD_NODE
 
       - name: Cleanup Temporary ota-stage Branch
         if: success()
