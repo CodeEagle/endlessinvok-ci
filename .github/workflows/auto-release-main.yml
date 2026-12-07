@@ -1,0 +1,132 @@
+name: Auto-Release EndlessInvok Main (PR Merge Watcher)
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  repository_dispatch:
+    types: [main-merged]
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Force release even if main SHA already matches last_released_sha"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: endlessinvok-auto-release-main
+  cancel-in-progress: false
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  check-main:
+    name: Poll EndlessInvok main & Bump Monotonic Build Tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_release: ${{ steps.resolve.outputs.should_release }}
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve EndlessInvok main Head & Monotonic Build Number
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+
+          MAIN_SHA="$(git ls-remote git@github.com:CodeEagle/EndlessInvok.git refs/heads/main | awk '{print $1}')"
+          if [[ -z "$MAIN_SHA" ]]; then
+            echo "::error::Failed to resolve CodeEagle/EndlessInvok refs/heads/main"
+            exit 1
+          fi
+
+          LAST_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("source-target.json","utf8")); console.log(d.last_released_sha || d.source_sha || "")')"
+          if [[ "$MAIN_SHA" == "$LAST_SHA" && "$FORCE_RELEASE" != "true" ]]; then
+            echo "No new commit on EndlessInvok main ($MAIN_SHA); skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rm -rf "$RUNNER_TEMP/probe-src"
+          git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-src" >/dev/null 2>&1
+          POCKET_VERSION="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).version || "1.2.0")' "$RUNNER_TEMP/probe-src/pocket.json")"
+          POCKET_BUILD="$(node -e 'console.log(Number(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).build || 36))' "$RUNNER_TEMP/probe-src/pocket.json")"
+          rm -rf "$RUNNER_TEMP/probe-src"
+
+          MAX_TAG_BUILD="$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName \
+            | node -e '
+              const rows = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              let max = 0;
+              for (const r of rows) {
+                const m = /-b([0-9]+)$/.exec(String(r.tagName || ""));
+                if (m) max = Math.max(max, Number(m[1]));
+              }
+              console.log(max);
+            ')"
+          NEXT_BUILD=$(( POCKET_BUILD > MAX_TAG_BUILD + 1 ? POCKET_BUILD : MAX_TAG_BUILD + 1 ))
+          NEXT_TAG="v${POCKET_VERSION}-b${NEXT_BUILD}"
+
+          node --input-type=module - "$MAIN_SHA" "$NEXT_TAG" << 'UPDATE_TARGET'
+          import { readFileSync, writeFileSync } from "node:fs";
+          const [sha, tag] = process.argv.slice(2);
+          const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
+          cur.source_ref = "main";
+          cur.source_sha = sha;
+          cur.last_released_sha = sha;
+          cur.last_release_tag = tag;
+          cur.updated_at = new Date().toISOString();
+          writeFileSync("source-target.json", JSON.stringify(cur, null, 2) + "\n");
+          UPDATE_TARGET
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source-target.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): sync EndlessInvok main@${MAIN_SHA:0:7} -> ${NEXT_TAG}"
+            git push origin main
+          fi
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${MAIN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Queued auto-release ${NEXT_TAG} for EndlessInvok@${MAIN_SHA:0:7}"
+
+      - name: Cleanup Probe Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/probe-src" "$RUNNER_TEMP/id_ed25519"
+
+  release:
+    name: Run Zero-Leak Mobile Release (OTA + Android APK + iOS TestFlight)
+    needs: check-main
+    if: ${{ needs.check-main.outputs.should_release == 'true' }}
+    uses: ./.github/workflows/release-mobile.yml
+    with:
+      source_ref: "main"
+      source_sha: "${{ needs.check-main.outputs.source_sha }}"
+      release_tag: "${{ needs.check-main.outputs.release_tag }}"
+      upload_release: true
+      publish_public_ota: false
+      upload_testflight: true
+    secrets: inherit

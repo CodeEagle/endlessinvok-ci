@@ -4,6 +4,35 @@ on:
   push:
     tags:
       - "v*-b*"
+  workflow_call:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "目标 GitHub Release Tag (如 v1.2.0-b36，留空自动递增)"
+        required: false
+        default: ""
+        type: string
+      upload_release:
+        description: "将加密后的 .apk.enc 上传至公开 Release（不含明文源码/APK）"
+        type: boolean
+        default: true
+      publish_public_ota:
+        description: "按需将已签名 OTA 热更包发布至公开 Release（默认关闭，仅推私有分支）"
+        type: boolean
+        default: false
+      upload_testflight:
+        description: "构建 iOS IPA 并上传至 App Store Connect TestFlight"
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       source_ref:
@@ -36,6 +65,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: endlessinvok-mobile-release
+  cancel-in-progress: false
 
 env:
   GIT_TERMINAL_PROMPT: "0"
@@ -71,7 +104,7 @@ jobs:
           fi
           TARGET_REF="$INPUT_REF"
           TARGET_SHA="$INPUT_SHA"
-          if [[ "${EVENT_NAME:-}" != "workflow_dispatch" ]]; then
+          if [[ "${EVENT_NAME:-}" != "workflow_dispatch" && "${EVENT_NAME:-}" != "workflow_call" ]]; then
             TARGET_REF="$(/usr/bin/python3 -c 'import json; d=json.load(open("ci-repo/source-target.json")); print(d.get("source_ref") or "main")')"
             TARGET_SHA="$(/usr/bin/python3 -c 'import json; d=json.load(open("ci-repo/source-target.json")); print(d.get("source_sha") or "")')"
           fi
@@ -104,11 +137,14 @@ jobs:
         id: meta
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
           node --input-type=module << 'RESOLVE_META'
+          import { execSync } from "node:child_process";
           import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
           const pocketJson = JSON.parse(readFileSync("pocket.json", "utf8"));
@@ -117,13 +153,26 @@ jobs:
             rawTag = (process.env.REF_NAME || "").replace(/-(?:apk|ios|ota)$/, "");
           }
           let version = pocketJson.version || "1.2.0";
-          let build = Number(pocketJson.build || 27);
+          let build = Number(pocketJson.build || 36);
           if (rawTag) {
             const m = /^v?([0-9]+\.[0-9]+\.[0-9]+)-b([0-9]+)$/.exec(rawTag);
             if (m) {
               version = m[1];
               build = Number(m[2]);
             }
+          } else {
+            let maxPublishedBuild = 0;
+            try {
+              const out = execSync(
+                `gh release list --repo "${process.env.CI_REPO}" --limit 40 --json tagName`,
+                { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+              );
+              for (const r of JSON.parse(out)) {
+                const m = /-b([0-9]+)$/.exec(String(r.tagName || ""));
+                if (m) maxPublishedBuild = Math.max(maxPublishedBuild, Number(m[1]));
+              }
+            } catch { /* fallback to pocketJson.build */ }
+            build = Math.max(build, maxPublishedBuild + 1);
           }
           const targetTag = rawTag || `v${version}-b${build}`;
 
@@ -538,7 +587,7 @@ jobs:
           echo "Encrypted Android release APK built"
 
       - name: Upload Encrypted .apk.enc Only to Public Release
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_release != false }}
+        if: ${{ (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call') || inputs.upload_release != false }}
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -564,6 +613,7 @@ jobs:
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
           TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
         run: |
           set -euo pipefail
@@ -574,8 +624,8 @@ jobs:
           git init -q
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          printf '{"job":"android-encrypted-release","status":"%s","tag":"%s","updatedAt":"%s"}\n' \
-            "$JOB_STATUS" "$TARGET_TAG" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          printf '{"job":"android-encrypted-release","status":"%s","tag":"%s","sourceSha":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$TARGET_TAG" "$SOURCE_SHA" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
           if [[ -f "$RUNNER_TEMP/ci-logs/android.log" ]]; then
             tail -n 200 "$RUNNER_TEMP/ci-logs/android.log" > android-build.log
           fi
@@ -596,7 +646,7 @@ jobs:
     needs:
       - build-and-verify-guest
       - publish-ota-release
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.upload_testflight != false }}
+    if: ${{ (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call') || inputs.upload_testflight != false }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -751,6 +801,7 @@ jobs:
         if: always()
         env:
           JOB_STATUS: ${{ job.status }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
           TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
         run: |
           set -euo pipefail
@@ -761,8 +812,8 @@ jobs:
           git init -q
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          printf '{"job":"ios-testflight","status":"%s","tag":"%s","updatedAt":"%s"}\n' \
-            "$JOB_STATUS" "$TARGET_TAG" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          printf '{"job":"ios-testflight","status":"%s","tag":"%s","sourceSha":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$TARGET_TAG" "$SOURCE_SHA" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
           if [[ -f "$RUNNER_TEMP/ci-logs/ios.log" ]]; then
             tail -n 200 "$RUNNER_TEMP/ci-logs/ios.log" > ios-testflight.log
           fi
