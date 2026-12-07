@@ -372,6 +372,9 @@ jobs:
     outputs:
       target_tag: ${{ needs.build-and-verify-guest.outputs.target_tag }}
     steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+
       - name: Setup Node.js 24
         uses: actions/setup-node@v5
         with:
@@ -454,127 +457,15 @@ jobs:
               mkdir -p "$MIRROR_STAGE/ota" "$MIRROR_STAGE/.github/workflows"
               cp dist/ota-publish/* "$MIRROR_STAGE/ota/"
               touch "$MIRROR_STAGE/.nojekyll"
-              cat << 'WF_EOF' > "$MIRROR_STAGE/.github/workflows/sync-ota-release.yml"
-          name: Sync Signed OTA Release
-
-          on:
-            push:
-              tags:
-                - "v*-b*"
-            workflow_dispatch:
-              inputs:
-                tag:
-                  description: "OTA release tag (e.g. v1.2.0-b36)"
-                  required: false
-                  default: ""
-                  type: string
-
-          permissions:
-            contents: write
-
-          concurrency:
-            group: sync-ota-release
-            cancel-in-progress: false
-
-          jobs:
-            publish-latest-release:
-              name: Publish Signed OTA Assets to Latest GitHub Release
-              runs-on: ubuntu-24.04
-              timeout-minutes: 15
-              steps:
-                - name: Checkout Tagged OTA Tree
-                  uses: actions/checkout@v5
-                  with:
-                    ref: ${{ inputs.tag || github.ref }}
-
-                - name: Setup Node.js 24
-                  uses: actions/setup-node@v5
-                  with:
-                    node-version: "24"
-
-                - name: Verify Manifest & Build Release Notes
-                  id: meta
-                  env:
-                    INPUT_TAG: ${{ inputs.tag }}
-                  run: |
-                    set -euo pipefail
-                    TARGET_TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
-                    if [[ -z "$TARGET_TAG" || "$TARGET_TAG" == "main" || "$TARGET_TAG" == "gh-pages" ]]; then
-                      echo "::error::Invalid target release tag: ${TARGET_TAG:-<empty>}"
-                      exit 1
-                    fi
-                    if [[ ! -f "ota/latest.json" ]]; then
-                      echo "::error::Missing ota/latest.json in checked-out ref ${TARGET_TAG}"
-                      exit 1
-                    fi
-                    node - "$TARGET_TAG" "$RUNNER_TEMP/release-notes.md" << 'NODE'
-                    const fs = require("node:fs");
-                    const [tag, notesPath] = process.argv.slice(2);
-                    const manifest = JSON.parse(fs.readFileSync("ota/latest.json", "utf8"));
-                    const payload = JSON.parse(Buffer.from(manifest.payload, "base64").toString("utf8"));
-                    const version = String(payload.version || "");
-                    const build = Number(payload.build || 0);
-                    const keyId = String(manifest.keyId || "");
-                    const bundleUrl = String(payload.bundle?.url || "");
-                    const bundleSha = String(payload.bundle?.sha256 || "");
-                    const fileCount = Array.isArray(payload.files) ? payload.files.length : 0;
-                    if (!version || !build || !bundleUrl || fileCount === 0) {
-                      throw new Error(`Incomplete signed manifest payload: version=${version} build=${build} bundle=${bundleUrl} files=${fileCount}`);
-                    }
-                    const lines = [
-                      `## EndlessInvok Signed OTA ${tag}`,
-                      "",
-                      `- **Version**: \`${version}\` (Build \`#${build}\`)`,
-                      `- **Key ID**: \`${keyId}\``,
-                      `- **Bundle**: \`${bundleUrl}\` (\`sha256:${bundleSha}\`)`,
-                      `- **Referenced Files**: ${fileCount}`,
-                    ];
-                    if (fs.existsSync("ota/ota-release-notes.json")) {
-                      const notesObj = JSON.parse(fs.readFileSync("ota/ota-release-notes.json", "utf8"));
-                      if (typeof notesObj.body === "string" && notesObj.body.trim()) {
-                        lines.push("", notesObj.body.trim());
-                      } else if (typeof notesObj.summary === "string" && notesObj.summary.trim()) {
-                        lines.push("", notesObj.summary.trim());
-                      }
-                    }
-                    fs.writeFileSync(notesPath, lines.join("\n") + "\n");
-                    NODE
-                    echo "target_tag=${TARGET_TAG}" >> "$GITHUB_OUTPUT"
-
-                - name: Atomic Draft-then-Publish Latest Release
-                  env:
-                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                    TARGET_TAG: ${{ steps.meta.outputs.target_tag }}
-                  run: |
-                    set -euo pipefail
-                    shopt -s nullglob
-                    FILES=(ota/*)
-                    if [[ ${#FILES[@]} -eq 0 ]]; then
-                      echo "::error::No files found in ota/"
-                      exit 1
-                    fi
-                    if gh release view "$TARGET_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-                      gh release upload "$TARGET_TAG" "${FILES[@]}" --repo "${{ github.repository }}" --clobber
-                      gh release edit "$TARGET_TAG" \
-                        --repo "${{ github.repository }}" \
-                        --draft=false \
-                        --prerelease=false \
-                        --latest \
-                        --title "EndlessInvok OTA ${TARGET_TAG}" \
-                        --notes-file "$RUNNER_TEMP/release-notes.md"
-                    else
-                      gh release create "$TARGET_TAG" "${FILES[@]}" \
-                        --repo "${{ github.repository }}" \
-                        --draft \
-                        --title "EndlessInvok OTA ${TARGET_TAG}" \
-                        --notes-file "$RUNNER_TEMP/release-notes.md"
-                      gh release edit "$TARGET_TAG" \
-                        --repo "${{ github.repository }}" \
-                        --draft=false \
-                        --prerelease=false \
-                        --latest
-                    fi
-          WF_EOF
+              cp "$GITHUB_WORKSPACE/templates/sync-ota-release.yml" "$MIRROR_STAGE/.github/workflows/sync-ota-release.yml"
+              if ! grep -Fq 'secrets.GITHUB_TOKEN' "$MIRROR_STAGE/.github/workflows/sync-ota-release.yml"; then
+                echo "::error::sync-ota-release.yml template missing literal secrets.GITHUB_TOKEN expression"
+                exit 1
+              fi
+              if grep -Eq 'gh[psou]_[A-Za-z0-9_]{20,}' "$MIRROR_STAGE/.github/workflows/sync-ota-release.yml"; then
+                echo "::error::Refusing to push expanded GitHub token to public mirror"
+                exit 1
+              fi
               (
                 cd "$MIRROR_STAGE"
                 git init -q
@@ -584,8 +475,8 @@ jobs:
                 git commit -q -m "ota(mirror): ${TARGET_TAG}"
                 git tag -f "${TARGET_TAG}"
                 export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_releases_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-                git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/gh-pages >/dev/null 2>&1
-                git push -f git@github.com:CodeEagle/endlessinvok-releases.git "refs/tags/${TARGET_TAG}" >/dev/null 2>&1
+                git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/gh-pages
+                git push -f git@github.com:CodeEagle/endlessinvok-releases.git "refs/tags/${TARGET_TAG}"
               )
               echo "Published signed OTA mirror to CodeEagle/endlessinvok-releases (gh-pages + tag ${TARGET_TAG})"
             fi
@@ -620,6 +511,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+
       - name: Setup Node.js 24
         uses: actions/setup-node@v5
         with:
