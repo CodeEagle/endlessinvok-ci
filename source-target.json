@@ -1,7 +1,7 @@
 {
-  "source_ref": "main",
-  "source_sha": "7a3e8bed597941cd2aaac0ae59c884d8bb145382",
+  "source_ref": "feat/ambient-9x16-title-pipeline",
+  "source_sha": "330bf20b4aa1d3c4a67df502f137b6cc856a521c",
   "last_released_sha": "7a3e8bed597941cd2aaac0ae59c884d8bb145382",
   "last_release_tag": "v1.2.0-b49",
-  "updated_at": "2026-12-11T09:56:15.852Z"
+  "updated_at": "2026-12-11T10:35:00.000Z"
 }
