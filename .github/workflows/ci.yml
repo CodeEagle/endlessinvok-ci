@@ -67,18 +67,39 @@ jobs:
           fi
           TARGET_REF="${TARGET_REF:-main}"
           mkdir -p ~/.ssh "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs"
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          LOG="$RUNNER_TEMP/ci-logs/unit.log"
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
           if [[ -n "$TARGET_SHA" ]]; then
-            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >/dev/null 2>&1
-            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >/dev/null 2>&1
+            echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok after 4 dual-port attempts" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -n "$TARGET_SHA" ]]; then
+            for attempt in 1 2 3; do
+              if git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+                break
+              fi
+              sleep 3
+            done
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
           fi
           ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
           if [[ -n "$TARGET_SHA" && "$ACTUAL_SHA" != "$TARGET_SHA" ]]; then
-            echo "::error::Resolved SHA mismatch"
+            echo "::error::Resolved SHA mismatch" | tee -a "$LOG"
             exit 1
           fi
           echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
@@ -127,8 +148,14 @@ jobs:
           fi
           git add -A
           git commit -q -m "ci(unit): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-unit-status >/dev/null 2>&1
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3; do
+            if git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-unit-status >/dev/null 2>&1 \
+              || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-unit-status >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
           echo "Synced status=$JOB_STATUS to private branch ci-unit-status"
 
       - name: Cleanup Private Workspace & Keys
@@ -172,21 +199,54 @@ jobs:
           fi
           TARGET_REF="${TARGET_REF:-main}"
           mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
           if [[ -n "$TARGET_SHA" ]]; then
-            git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >/dev/null 2>&1
-            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >/dev/null 2>&1
+            echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok after 4 dual-port attempts" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -n "$TARGET_SHA" ]]; then
+            for attempt in 1 2 3; do
+              if git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+                break
+              fi
+              sleep 3
+            done
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
           fi
           ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
           if [[ -n "$TARGET_SHA" && "$ACTUAL_SHA" != "$TARGET_SHA" ]]; then
-            echo "::error::Resolved SHA mismatch"
+            echo "::error::Resolved SHA mismatch" | tee -a "$LOG"
             exit 1
           fi
-          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >/dev/null 2>&1
+          SDK_CLONED=0
+          for attempt in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/work/FPKit/pocket"
+            if git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1; then
+              SDK_CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$SDK_CLONED" != "1" ]]; then
+            echo "::error::Failed to clone PocketFlutter/pocket-open-sdk" | tee -a "$LOG"
+            exit 1
+          fi
           echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
           echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
 
@@ -208,8 +268,9 @@ jobs:
             "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
           git add -A
           git commit -q -m "ci(e2e): ${SOURCE_SHA:0:7} (in_progress)"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 || true
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 \
+            || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 || true
 
       - name: Install Official Pocket Standalone SDK
         timeout-minutes: 5
@@ -325,8 +386,14 @@ jobs:
           done
           git add -A
           git commit -q -m "ci(e2e): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3; do
+            if git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 \
+              || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
           echo "Synced status=$JOB_STATUS to private branch ci-e2e-status"
 
       - name: Cleanup Private Workspace & Keys
