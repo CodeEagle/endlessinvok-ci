@@ -723,11 +723,27 @@ jobs:
           if [[ -f "$RUNNER_TEMP/ci-logs/android.log" ]]; then
             tail -n 200 "$RUNNER_TEMP/ci-logs/android.log" > android-build.log
           fi
-          cp "$RUNNER_TEMP/work/EndlessInvok/dist/apk-encrypted/"* . 2>/dev/null || true
+          for f in "$RUNNER_TEMP/work/EndlessInvok/dist/apk-encrypted/"*; do
+            [[ -f "$f" ]] || continue
+            base="$(basename "$f")"
+            fsize="$(wc -c < "$f" | tr -d ' ')"
+            if [[ "$base" == *.apk.enc && "$fsize" -gt 47185920 ]]; then
+              split -b 45m -d -a 3 "$f" "${base}.part."
+            else
+              cp "$f" "./$base"
+            fi
+          done
           git add -A
           git commit -q -m "ci(android): ${TARGET_TAG} (${JOB_STATUS})"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-android >/dev/null 2>&1 || true
+          if ! git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-android; then
+            rm -f ./*.apk.enc*
+            cp "$RUNNER_TEMP/work/EndlessInvok/dist/apk-encrypted/"*.sha256 . 2>/dev/null || true
+            cp "$RUNNER_TEMP/work/EndlessInvok/dist/apk-encrypted/"*.meta.json . 2>/dev/null || true
+            git add -A
+            git commit -q --amend -m "ci(android): ${TARGET_TAG} (${JOB_STATUS})"
+            git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-android || true
+          fi
           echo "Synced android status=$JOB_STATUS to private branch ci-release-android"
 
       - name: Cleanup Private Workspace & Keys
