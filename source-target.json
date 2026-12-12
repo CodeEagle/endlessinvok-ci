@@ -1,7 +1,7 @@
 {
   "source_ref": "perf/sdk-latest-fullscreen-instant-60fps",
-  "source_sha": "419911713b8dbca005842b38ea9354cc17fed2e9",
+  "source_sha": "e400c800587e01dd45a188a9b9e50198a7be6196",
   "last_released_sha": "34c1c64259ee5c57f2373a9bd5427eafe563d669",
   "last_release_tag": "v1.2.0-b70",
-  "updated_at": "2026-12-12T11:20:05.774Z"
+  "updated_at": "2026-12-12T11:32:14.571Z"
 }
