@@ -591,9 +591,33 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SHANHAI_ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.SHANHAI_ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.SHANHAI_ANDROID_KEY_PASSWORD }}
+          GRADLE_OPTS: "-Dorg.gradle.internal.http.retry.maxRetries=10 -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000"
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ci-logs/android.log"
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-central-mirror.gradle" <<'EOF_MIRROR'
+          def mirrorUri = java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
+          def rewriteRepo = { repo ->
+              if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                  def raw = repo.url?.toString() ?: ""
+                  if (raw.startsWith("https://repo.maven.apache.org/maven2") || raw.startsWith("https://repo1.maven.org/maven2")) {
+                      repo.setUrl(mirrorUri)
+                  }
+              }
+          }
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories.all(rewriteRepo)
+              if (settings.hasProperty("dependencyResolutionManagement")) {
+                  settings.dependencyResolutionManagement.repositories.all(rewriteRepo)
+              }
+          }
+          allprojects { project ->
+              project.buildscript.repositories.all(rewriteRepo)
+              project.repositories.all(rewriteRepo)
+          }
+          EOF_MIRROR
+
           node -e '
             const fs = require("fs");
             const pub = fs.readFileSync("flutter/pubspec.yaml", "utf8").replace(
@@ -632,12 +656,22 @@ jobs:
             rm -f pubspec.lock
             flutter pub get >> "$LOG" 2>&1
             flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
-            flutter build apk --release \
-              --split-per-abi \
-              --target-platform android-arm64 \
-              --tree-shake-icons \
-              --split-debug-info=../dist/symbols/android \
-              -Ppocket.compressNativeLibraries=true >> "$LOG" 2>&1
+            for attempt in 1 2 3; do
+              echo "[android] flutter build apk attempt ${attempt}..." >> "$LOG"
+              if flutter build apk --release \
+                --split-per-abi \
+                --target-platform android-arm64 \
+                --tree-shake-icons \
+                --split-debug-info=../dist/symbols/android \
+                -Ppocket.compressNativeLibraries=true >> "$LOG" 2>&1; then
+                break
+              fi
+              if [[ "$attempt" -eq 3 ]]; then
+                exit 1
+              fi
+              (cd android && ./gradlew --stop) >/dev/null 2>&1 || true
+              sleep $((attempt * 15))
+            done
           )
           APK_PATH="flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
           if [[ ! -f "$APK_PATH" ]]; then
