@@ -1,7 +1,7 @@
 {
   "source_ref": "perf/zero-spike-frame-budget-b73",
-  "source_sha": "3cad0f3fc5c7c0f29784b04a71621d9c8654b0d2",
+  "source_sha": "79ac463da7c1283c76764aa863ad931dcb86ae5a",
   "last_released_sha": "ecfabb46317ac0d67ea3e80af205bf7203765085",
   "last_release_tag": "v1.2.0-b72",
-  "updated_at": "2026-12-12T23:23:00.612Z"
+  "updated_at": "2026-12-13T00:05:00.000Z"
 }
