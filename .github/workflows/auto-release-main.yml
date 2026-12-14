@@ -74,14 +74,25 @@ jobs:
           POCKET_BUILD="$(node -e 'console.log(Number(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).build || 36))' "$RUNNER_TEMP/probe-src/pocket.json")"
           rm -rf "$RUNNER_TEMP/probe-src"
 
-          MAX_TAG_BUILD="$(gh release list --repo "${{ github.repository }}" --limit 50 --json tagName \
+          MAX_TAG_BUILD="$((gh release list --repo "${{ github.repository }}" --limit 50 --json tagName 2>/dev/null || echo '[]') \
             | node -e '
-              const rows = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+              const fs = require("node:fs");
+              const cp = require("node:child_process");
+              const rows = JSON.parse(fs.readFileSync(0, "utf8") || "[]");
               let max = 0;
-              for (const r of rows) {
-                const m = /-b([0-9]+)$/.exec(String(r.tagName || ""));
+              const bump = (tag) => {
+                const m = /-b([0-9]+)$/.exec(String(tag || "").trim());
                 if (m) max = Math.max(max, Number(m[1]));
-              }
+              };
+              for (const r of rows) bump(r.tagName);
+              try {
+                const cur = JSON.parse(fs.readFileSync("source-target.json", "utf8"));
+                bump(cur.last_release_tag);
+              } catch {}
+              try {
+                const tags = cp.execSync("git tag -l \"v*-b*\"", { encoding: "utf8" }).split(/\r?\n/);
+                for (const t of tags) bump(t);
+              } catch {}
               console.log(max);
             ')"
           NEXT_BUILD=$(( POCKET_BUILD > MAX_TAG_BUILD + 1 ? POCKET_BUILD : MAX_TAG_BUILD + 1 ))
