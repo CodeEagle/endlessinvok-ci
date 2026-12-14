@@ -1,6 +1,11 @@
 name: Auto-Release EndlessInvok Main (PR Merge Watcher)
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/auto-release-main.yml"
   schedule:
     - cron: "*/5 * * * *"
   repository_dispatch:
@@ -41,6 +46,7 @@ jobs:
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_REPO: ${{ github.repository }}
           ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
           FORCE_RELEASE: ${{ inputs.force_release }}
         run: |
@@ -50,18 +56,21 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
 
-          MAIN_SHA="$(git ls-remote git@github.com:CodeEagle/EndlessInvok.git refs/heads/main | awk '{print $1}')"
+          MAIN_SHA="$(git ls-remote ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git refs/heads/main 2>/dev/null | awk '{print $1}' || true)"
+          if [[ -z "$MAIN_SHA" ]]; then
+            MAIN_SHA="$(git ls-remote git@github.com:CodeEagle/EndlessInvok.git refs/heads/main | awk '{print $1}')"
+          fi
           if [[ -z "$MAIN_SHA" ]]; then
             echo "::error::Failed to resolve CodeEagle/EndlessInvok refs/heads/main"
             exit 1
           fi
 
-          LAST_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("source-target.json","utf8")); console.log(d.last_released_sha || d.source_sha || "")')"
+          LAST_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("source-target.json","utf8")); console.log(d.last_released_sha || "")')"
           if [[ "$MAIN_SHA" == "$LAST_SHA" && "$FORCE_RELEASE" != "true" ]]; then
             echo "No new commit on EndlessInvok main ($MAIN_SHA); skipping release."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
@@ -69,32 +78,42 @@ jobs:
           fi
 
           rm -rf "$RUNNER_TEMP/probe-src"
-          git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-src" >/dev/null 2>&1
+          if ! git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-src" >/dev/null 2>&1; then
+            rm -rf "$RUNNER_TEMP/probe-src"
+            git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-src" >/dev/null 2>&1
+          fi
           POCKET_VERSION="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).version || "1.2.0")' "$RUNNER_TEMP/probe-src/pocket.json")"
           POCKET_BUILD="$(node -e 'console.log(Number(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).build || 36))' "$RUNNER_TEMP/probe-src/pocket.json")"
           rm -rf "$RUNNER_TEMP/probe-src"
 
-          MAX_TAG_BUILD="$((gh release list --repo "${{ github.repository }}" --limit 50 --json tagName 2>/dev/null || echo '[]') \
-            | node -e '
-              const fs = require("node:fs");
-              const cp = require("node:child_process");
-              const rows = JSON.parse(fs.readFileSync(0, "utf8") || "[]");
-              let max = 0;
-              const bump = (tag) => {
-                const m = /-b([0-9]+)$/.exec(String(tag || "").trim());
-                if (m) max = Math.max(max, Number(m[1]));
-              };
-              for (const r of rows) bump(r.tagName);
-              try {
-                const cur = JSON.parse(fs.readFileSync("source-target.json", "utf8"));
-                bump(cur.last_release_tag);
-              } catch {}
-              try {
-                const tags = cp.execSync("git tag -l \"v*-b*\"", { encoding: "utf8" }).split(/\r?\n/);
-                for (const t of tags) bump(t);
-              } catch {}
-              console.log(max);
-            ')"
+          MAX_TAG_BUILD="$(node --input-type=module << 'RESOLVE_MAX_BUILD'
+          import { execFileSync } from "node:child_process";
+          import { readFileSync } from "node:fs";
+
+          let max = 0;
+          const bump = (tag) => {
+            const m = /-b([0-9]+)$/.exec(String(tag || "").trim());
+            if (m) max = Math.max(max, Number(m[1]));
+          };
+          try {
+            const out = execFileSync(
+              "gh",
+              ["release", "list", "--repo", process.env.CI_REPO || "", "--limit", "50", "--json", "tagName"],
+              { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+            );
+            for (const r of JSON.parse(out || "[]")) bump(r.tagName);
+          } catch {}
+          try {
+            const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
+            bump(cur.last_release_tag);
+          } catch {}
+          try {
+            const tags = execFileSync("git", ["tag", "-l", "v*-b*"], { encoding: "utf8" }).split(/\r?\n/);
+            for (const t of tags) bump(t);
+          } catch {}
+          console.log(max);
+          RESOLVE_MAX_BUILD
+          )"
           NEXT_BUILD=$(( POCKET_BUILD > MAX_TAG_BUILD + 1 ? POCKET_BUILD : MAX_TAG_BUILD + 1 ))
           NEXT_TAG="v${POCKET_VERSION}-b${NEXT_BUILD}"
 
@@ -115,7 +134,9 @@ jobs:
           git add source-target.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): sync EndlessInvok main@${MAIN_SHA:0:7} -> ${NEXT_TAG}"
-            git push origin main
+            git tag -f "$NEXT_TAG"
+            git push origin main --force-with-lease
+            git push -f origin "$NEXT_TAG" || true
           fi
 
           echo "should_release=true" >> "$GITHUB_OUTPUT"

@@ -331,9 +331,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Push Guest Gate Failure Diagnostics to Private EndlessInvok Branch
-        if: failure() && steps.src.outputs.sha != ''
+      - name: Push Guest Gate Status & Logs to Private EndlessInvok Branch
+        if: always() && steps.src.outputs.sha != ''
         env:
+          JOB_STATUS: ${{ job.status }}
           SOURCE_SHA: ${{ steps.src.outputs.sha }}
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -346,8 +347,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-          printf '{"job":"build-and-verify-guest","status":"failure","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
-            "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          printf '{"job":"build-and-verify-guest","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
           if [[ -f "$RUNNER_TEMP/ci-logs/guest.log" ]]; then
             tail -n 350 "$RUNNER_TEMP/ci-logs/guest.log" > guest.log
           fi
@@ -355,9 +356,10 @@ jobs:
             cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" "$STAGE/pocket-e2e-failure"
           fi
           git add -A
-          git commit -q -m "ci(release-guest): ${SOURCE_SHA:0:7} (failure)"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-          git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-guest >/dev/null 2>&1 || true
+          git commit -q -m "ci(release-guest): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-guest >/dev/null 2>&1 \
+            || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-guest >/dev/null 2>&1 || true
 
       - name: Cleanup Private Workspace & Keys
         if: always()
