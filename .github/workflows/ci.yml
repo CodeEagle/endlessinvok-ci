@@ -354,13 +354,17 @@ jobs:
 
       - name: Enforce v54 A+D Pixel & Anti-Slop Visual Regression Gate
         id: visual_gate
-        if: steps.build_guest.outcome == 'success' && steps.flutter_sim.outcome == 'success'
+        if: steps.build_guest.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 3
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ci-logs/e2e.log"
+          if [[ ! -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" || ! -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-shots" ]]; then
+            echo "::error::Missing screenshot directories for visual gate" >> "$LOG"
+            exit 1
+          fi
           python3 -m pip install --quiet --break-system-packages pillow numpy || python3 -m pip install --quiet pillow numpy
           python3 scripts/verify_v54_visual_gate.py \
             --flutter-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
