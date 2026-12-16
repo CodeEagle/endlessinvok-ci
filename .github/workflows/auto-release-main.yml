@@ -94,17 +94,17 @@ jobs:
 
           if [[ "$FORCE_RELEASE" != "true" && "$OTA_COVERS_MAIN" == "true" ]]; then
             if [[ "$LAST_SHA" != "$MAIN_SHA" ]]; then
-              node --input-type=module - "$MAIN_SHA" "$PUBLISHED_OTA_TAG" << 'SYNC_CURSOR'
-              import { readFileSync, writeFileSync } from "node:fs";
-              const [sha, tag] = process.argv.slice(2);
-              const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
-              cur.source_ref = "main";
-              cur.source_sha = sha;
-              cur.last_released_sha = sha;
-              if (tag) cur.last_release_tag = tag;
-              cur.updated_at = new Date().toISOString();
-              writeFileSync("source-target.json", JSON.stringify(cur, null, 2) + "\n");
-              SYNC_CURSOR
+              node -e '
+                const fs = require("node:fs");
+                const [sha, tag] = process.argv.slice(1);
+                const cur = JSON.parse(fs.readFileSync("source-target.json", "utf8"));
+                cur.source_ref = "main";
+                cur.source_sha = sha;
+                cur.last_released_sha = sha;
+                if (tag) cur.last_release_tag = tag;
+                cur.updated_at = new Date().toISOString();
+                fs.writeFileSync("source-target.json", JSON.stringify(cur, null, 2) + "\n");
+              ' "$MAIN_SHA" "$PUBLISHED_OTA_TAG"
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git add source-target.json
