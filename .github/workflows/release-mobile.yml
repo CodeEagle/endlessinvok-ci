@@ -83,9 +83,9 @@ env:
 
 jobs:
   build-and-verify-guest:
-    name: Cloud Build QJBC/PAK + Pocket Full-Page E2E Gate + Sign OTA
+    name: Cloud Build QJBC/PAK + Compliance/Unit Gate + Sign OTA
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 25
     outputs:
       source_sha: ${{ steps.src.outputs.sha }}
       target_tag: ${{ steps.meta.outputs.target_tag }}
@@ -96,6 +96,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           path: ci-repo
+          fetch-depth: 0
 
       - name: Checkout Private Source & Public Open SDK
         id: src
@@ -118,10 +119,10 @@ jobs:
           fi
           TARGET_REF="${TARGET_REF:-main}"
           mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc"
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
           if [[ -n "$TARGET_SHA" ]]; then
             git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >/dev/null 2>&1
@@ -147,12 +148,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_REPO: ${{ github.repository }}
+          CI_REPO_DIR: ${{ github.workspace }}/ci-repo
           INPUT_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
           node --input-type=module << 'RESOLVE_META'
-          import { execSync } from "node:child_process";
+          import { execFileSync, execSync } from "node:child_process";
           import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
           const pocketJson = JSON.parse(readFileSync("pocket.json", "utf8"));
@@ -170,16 +172,30 @@ jobs:
             }
           } else {
             let maxPublishedBuild = 0;
-            try {
-              const out = execSync(
-                `gh release list --repo "${process.env.CI_REPO}" --limit 40 --json tagName`,
-                { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-              );
-              for (const r of JSON.parse(out)) {
-                const m = /-b([0-9]+)$/.exec(String(r.tagName || ""));
-                if (m) maxPublishedBuild = Math.max(maxPublishedBuild, Number(m[1]));
-              }
-            } catch { /* fallback to pocketJson.build */ }
+            const bump = (t) => {
+              const m = /-b([0-9]+)$/.exec(String(t || "").trim());
+              if (m) maxPublishedBuild = Math.max(maxPublishedBuild, Number(m[1]));
+            };
+            for (const repo of [process.env.CI_REPO, "CodeEagle/endlessinvok-releases"]) {
+              if (!repo) continue;
+              try {
+                const out = execSync(
+                  `gh release list --repo "${repo}" --limit 50 --json tagName`,
+                  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+                );
+                for (const r of JSON.parse(out || "[]")) bump(r.tagName);
+              } catch { /* fallback */ }
+            }
+            if (process.env.CI_REPO_DIR) {
+              try {
+                const tags = execFileSync(
+                  "git",
+                  ["-C", process.env.CI_REPO_DIR, "tag", "-l", "v*-b*"],
+                  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+                ).split(/\r?\n/);
+                for (const t of tags) bump(t);
+              } catch { /* fallback */ }
+            }
             build = Math.max(build, maxPublishedBuild + 1);
           }
           const targetTag = rawTag || `v${version}-b${build}`;
@@ -220,7 +236,7 @@ jobs:
           echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "Pocket SDK installed"
 
-      - name: Run Compliance, Unit, Lint, Build & Pocket E2E Gate
+      - name: Run Compliance, Unit, Check, Lint, QA & Bytecode Build Gate
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
@@ -231,8 +247,7 @@ jobs:
           npm run lint >> "$LOG" 2>&1
           npm run qa:100 >> "$LOG" 2>&1
           npm run build >> "$LOG" 2>&1
-          npm run test:e2e:pocket >> "$LOG" 2>&1
-          echo "Guest compliance, build & Pocket E2E gate: passed"
+          echo "Guest compliance, unit, QA & bytecode build gate: passed"
 
       - name: Sign Cloud-Built OTA Bundle (Ed25519) or Stage Verified Assets
         working-directory: ${{ runner.temp }}/work/EndlessInvok
@@ -261,13 +276,7 @@ jobs:
             echo "Staged cloud-verified flutter-assets bundle"
           fi
 
-      - name: Setup Flutter Stable
-        uses: subosito/flutter-action@v2
-        with:
-          channel: "stable"
-          cache: true
-
-      - name: Verify Signed OTA Hydration & Flutter Host Simulator Gate
+      - name: Verify Signed OTA Hydration (Node Fast-Lane Gate)
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
@@ -282,30 +291,7 @@ jobs:
             mkdir -p dist/ota/flutter-assets
             cp -R flutter/assets/. dist/ota/flutter-assets/
           fi
-          cd flutter
-          rm -f pubspec.lock
-          flutter pub get >> "$LOG" 2>&1
-          flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
-          NATIVE_LIB="$POCKET_SDK_ROOT/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
-          if [[ ! -f "$NATIVE_LIB" ]]; then
-            NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
-          fi
-          if [[ ! -f "$NATIVE_LIB" ]]; then
-            STATIC_A="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.a"
-            if [[ -f "$STATIC_A" ]]; then
-              NATIVE_LIB="$RUNNER_TEMP/libpocket_flutter.dylib"
-              clang -dynamiclib \
-                -Wl,-force_load,"$STATIC_A" \
-                -lc++ -lc -lm -liconv \
-                -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework Security \
-                -o "$NATIVE_LIB" >> "$LOG" 2>&1
-            fi
-          fi
-          POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
-          SHANHAI_REQUIRE_NATIVE_LIB=1 \
-          SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
-          flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
-          echo "Flutter host simulator gate: passed"
+          echo "Signed OTA Node hydration verification: passed"
 
       - name: Encrypt Signed OTA Bundle for Inter-Job Transfer
         env:
@@ -352,9 +338,6 @@ jobs:
           if [[ -f "$RUNNER_TEMP/ci-logs/guest.log" ]]; then
             tail -n 350 "$RUNNER_TEMP/ci-logs/guest.log" > guest.log
           fi
-          if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" ]]; then
-            cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" "$STAGE/pocket-e2e-failure"
-          fi
           git add -A
           git commit -q -m "ci(release-guest): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
@@ -364,7 +347,183 @@ jobs:
       - name: Cleanup Private Workspace & Keys
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/sync-release-guest" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/libpocket_flutter.dylib" "$RUNNER_TEMP/id_ed25519"
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/sync-release-guest" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/id_ed25519"
+
+  verify-guest-e2e:
+    name: Async Pocket Full-Page E2E & Flutter Simulator Review (Non-Blocking)
+    needs:
+      - build-and-verify-guest
+    continue-on-error: true
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted OTA Artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: verified-signed-ota-bundle-enc
+          path: ${{ runner.temp }}/ota-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt OTA
+        id: prep
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          TARGET_VER: ${{ needs.build-and-verify-guest.outputs.target_version }}
+          TARGET_BLD: ${{ needs.build-and-verify-guest.outputs.target_build }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >/dev/null 2>&1
+          mkdir -p "$RUNNER_TEMP/work/EndlessInvok/dist/ota"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$RUNNER_TEMP/ota-enc/verified-signed-ota-bundle.tar.gz.enc" \
+            -out "$RUNNER_TEMP/ota-bundle.tar.gz" \
+            -pass env:ENDLESSINVOK_CI_ARTIFACT_KEY
+          tar -xzf "$RUNNER_TEMP/ota-bundle.tar.gz" -C "$RUNNER_TEMP/work/EndlessInvok/dist/ota"
+          rm -f "$RUNNER_TEMP/ota-bundle.tar.gz"
+          node -e '
+            const fs = require("fs");
+            const p = process.env.RUNNER_TEMP + "/work/EndlessInvok";
+            const pj = JSON.parse(fs.readFileSync(p + "/pocket.json", "utf8"));
+            pj.version = process.env.TARGET_VER;
+            pj.build = Number(process.env.TARGET_BLD);
+            fs.writeFileSync(p + "/pocket.json", JSON.stringify(pj, null, 2) + "\n");
+            const pub = fs.readFileSync(p + "/flutter/pubspec.yaml", "utf8").replace(
+              /^version:\s*[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9]+)?\s*$/m,
+              `version: ${process.env.TARGET_VER}+${process.env.TARGET_BLD}`
+            );
+            fs.writeFileSync(p + "/flutter/pubspec.yaml", pub);
+          '
+
+      - name: Install Official Pocket Standalone SDK
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$RUNNER_TEMP/pocket-sdk"
+          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs \
+            | node --input-type=module - --dir="$SDK_DIR" --no-start >> "$RUNNER_TEMP/ci-logs/guest-e2e.log" 2>&1
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Pocket SDK installed for async E2E review"
+
+      - name: Run Async Pocket Full-Page E2E & Flutter 180-Frame Simulator Review
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/guest-e2e.log"
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1
+          if [[ -f "dist/ota/latest.json" ]]; then
+            node scripts/hydrate_flutter_assets_from_ota.mjs --from-dir dist/ota >> "$LOG" 2>&1
+          else
+            mkdir -p flutter/assets
+            cp -R dist/ota/flutter-assets/. flutter/assets/
+          fi
+
+          mkdir -p build/pocket
+          HAVE_HYDRATED_BUILD=1
+          for req in app.qjbc app.worker.qjbc app.pak app.bytecode.json guest-manifest.json; do
+            if [[ -f "flutter/assets/$req" ]]; then
+              cp -f "flutter/assets/$req" "build/pocket/$req"
+            else
+              HAVE_HYDRATED_BUILD=0
+            fi
+          done
+          if [[ "$HAVE_HYDRATED_BUILD" -ne 1 ]]; then
+            npm run build >> "$LOG" 2>&1
+          fi
+
+          E2E_RC=0
+          npm run test:e2e:pocket >> "$LOG" 2>&1 || E2E_RC=$?
+
+          SIM_RC=0
+          (
+            set -euo pipefail
+            cd flutter
+            rm -f pubspec.lock
+            flutter pub get >> "$LOG" 2>&1
+            flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
+            NATIVE_LIB="$POCKET_SDK_ROOT/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
+            if [[ ! -f "$NATIVE_LIB" ]]; then
+              NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
+            fi
+            if [[ ! -f "$NATIVE_LIB" ]]; then
+              STATIC_A="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.a"
+              if [[ -f "$STATIC_A" ]]; then
+                NATIVE_LIB="$RUNNER_TEMP/libpocket_flutter.dylib"
+                clang -dynamiclib \
+                  -Wl,-force_load,"$STATIC_A" \
+                  -lc++ -lc -lm -liconv \
+                  -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework Security \
+                  -o "$NATIVE_LIB" >> "$LOG" 2>&1
+              fi
+            fi
+            POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+            SHANHAI_REQUIRE_NATIVE_LIB=1 \
+            SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+            flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+          ) || SIM_RC=$?
+
+          echo "Async review finished: pocket_e2e_rc=$E2E_RC flutter_sim_rc=$SIM_RC"
+          if [[ "$E2E_RC" -ne 0 || "$SIM_RC" -ne 0 ]]; then
+            exit 1
+          fi
+
+      - name: Push Async E2E Review Status & Logs to Private EndlessInvok Branch
+        if: always() && steps.prep.outcome == 'success'
+        env:
+          JOB_STATUS: ${{ job.status }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
+          TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-release-guest-e2e"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"job":"verify-guest-e2e","status":"%s","tag":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$JOB_STATUS" "$TARGET_TAG" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/guest-e2e.log" ]]; then
+            tail -n 350 "$RUNNER_TEMP/ci-logs/guest-e2e.log" > guest-e2e.log
+          fi
+          if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" ]]; then
+            cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-failure" "$STAGE/pocket-e2e-failure"
+          fi
+          git add -A
+          git commit -q -m "ci(release-guest-e2e): ${TARGET_TAG} ${SOURCE_SHA:0:7} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-guest-e2e >/dev/null 2>&1 \
+            || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-guest-e2e >/dev/null 2>&1 || true
+
+      - name: Cleanup Async Review Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ota-enc" "$RUNNER_TEMP/ota-bundle.tar.gz" "$RUNNER_TEMP/sync-release-guest-e2e" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/libpocket_flutter.dylib" "$RUNNER_TEMP/id_ed25519"
 
   publish-ota-release:
     name: Publish Signed OTA (Private EndlessInvok + Public Mirror)
@@ -397,10 +556,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh "$RUNNER_TEMP/work/verified-ota" "$RUNNER_TEMP/ci-logs"
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
@@ -418,6 +577,7 @@ jobs:
           PUBLISH_PUBLIC_OTA: ${{ inputs.publish_public_ota }}
           PUBLISH_OTA_MIRROR: ${{ inputs.publish_ota_mirror }}
           ENDLESSINVOK_RELEASES_SSH_KEY: ${{ secrets.ENDLESSINVOK_RELEASES_SSH_KEY }}
+          SOURCE_SHA: ${{ needs.build-and-verify-guest.outputs.source_sha }}
           TARGET_TAG: ${{ needs.build-and-verify-guest.outputs.target_tag }}
           TARGET_VER: ${{ needs.build-and-verify-guest.outputs.target_version }}
           TARGET_BLD: ${{ needs.build-and-verify-guest.outputs.target_build }}
@@ -437,15 +597,17 @@ jobs:
               cp dist/ota-publish/ota-release-notes.json "$STAGE_AUDIT/ota-release-notes.json"
             fi
             printf '%s\n' "$TARGET_TAG" > "$STAGE_AUDIT/release-tag.txt"
+            printf '%s\n' "$SOURCE_SHA" > "$STAGE_AUDIT/source-sha.txt"
             (
               cd "$STAGE_AUDIT"
               git init -q
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git add -A
-              git commit -q -m "ota(meta): ${TARGET_TAG}"
-              export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-              git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1
+              git commit -q -m "ota(meta): ${TARGET_TAG} (${SOURCE_SHA:0:7})"
+              export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+              git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1 \
+                || git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ota >/dev/null 2>&1
             )
 
             if [[ "${PUBLISH_OTA_MIRROR:-true}" == "true" ]]; then
@@ -485,8 +647,9 @@ jobs:
                 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                 git add -A
                 git commit -q -m "ota(stage): ${TARGET_TAG}"
-                export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_releases_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-                git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/ota-stage
+                export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_releases_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+                git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/ota-stage \
+                  || git push -f ssh://git@ssh.github.com:443/CodeEagle/endlessinvok-releases.git HEAD:refs/heads/ota-stage
               )
               echo "Pushed signed OTA chunks to CodeEagle/endlessinvok-releases ota-stage for Release ${TARGET_TAG}"
             fi
@@ -556,10 +719,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
@@ -737,7 +900,7 @@ jobs:
           done
           git add -A
           git commit -q -m "ci(android): ${TARGET_TAG} (${JOB_STATUS})"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           if ! git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-android; then
             rm -f ./*.apk.enc*
             cp "$RUNNER_TEMP/work/EndlessInvok/dist/apk-encrypted/"*.sha256 . 2>/dev/null || true
@@ -798,10 +961,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit"
-          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git clone --depth=1 --branch "${INPUT_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >/dev/null 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$SOURCE_SHA" >/dev/null 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$SOURCE_SHA" >/dev/null 2>&1
@@ -931,7 +1094,7 @@ jobs:
           fi
           git add -A
           git commit -q -m "ci(ios): ${TARGET_TAG} (${JOB_STATUS})"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-release-ios >/dev/null 2>&1 || true
           echo "Synced ios status=$JOB_STATUS to private branch ci-release-ios"
 

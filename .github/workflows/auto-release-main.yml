@@ -7,6 +7,7 @@ on:
     paths:
       - "source-target.json"
       - ".github/workflows/auto-release-main.yml"
+      - ".github/workflows/release-mobile.yml"
   schedule:
     - cron: "*/5 * * * *"
   repository_dispatch:
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       force_release:
-        description: "Force release even if main SHA already matches last_released_sha"
+        description: "Force release even if main SHA already matches published ci-release-ota SHA"
         type: boolean
         default: false
 
@@ -30,7 +31,7 @@ env:
 
 jobs:
   check-main:
-    name: Poll EndlessInvok main & Bump Monotonic Build Tag
+    name: Poll EndlessInvok main & Verify ci-release-ota Coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -43,7 +44,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve EndlessInvok main Head & Monotonic Build Number
+      - name: Resolve EndlessInvok main Head, ci-release-ota Coverage & Monotonic Tag
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,12 +72,53 @@ jobs:
             exit 1
           fi
 
+          PUBLISHED_OTA_SHA=""
+          PUBLISHED_OTA_TAG=""
+          rm -rf "$RUNNER_TEMP/probe-ota"
+          if git clone --depth=1 --branch ci-release-ota ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-ota" >/dev/null 2>&1 \
+            || git clone --depth=1 --branch ci-release-ota git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-ota" >/dev/null 2>&1; then
+            if [[ -f "$RUNNER_TEMP/probe-ota/source-sha.txt" ]]; then
+              PUBLISHED_OTA_SHA="$(tr -d '[:space:]' < "$RUNNER_TEMP/probe-ota/source-sha.txt")"
+            fi
+            if [[ -f "$RUNNER_TEMP/probe-ota/release-tag.txt" ]]; then
+              PUBLISHED_OTA_TAG="$(tr -d '[:space:]' < "$RUNNER_TEMP/probe-ota/release-tag.txt")"
+            fi
+          fi
+          rm -rf "$RUNNER_TEMP/probe-ota"
+
           LAST_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("source-target.json","utf8")); console.log(d.last_released_sha || "")')"
-          if [[ "$MAIN_SHA" == "$LAST_SHA" && "$FORCE_RELEASE" != "true" ]]; then
-            echo "No new commit on EndlessInvok main ($MAIN_SHA); skipping release."
+          OTA_COVERS_MAIN="false"
+          if [[ -n "$PUBLISHED_OTA_SHA" && "$PUBLISHED_OTA_SHA" == "$MAIN_SHA" ]]; then
+            OTA_COVERS_MAIN="true"
+          fi
+
+          if [[ "$FORCE_RELEASE" != "true" && "$OTA_COVERS_MAIN" == "true" ]]; then
+            if [[ "$LAST_SHA" != "$MAIN_SHA" ]]; then
+              node --input-type=module - "$MAIN_SHA" "$PUBLISHED_OTA_TAG" << 'SYNC_CURSOR'
+              import { readFileSync, writeFileSync } from "node:fs";
+              const [sha, tag] = process.argv.slice(2);
+              const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
+              cur.source_ref = "main";
+              cur.source_sha = sha;
+              cur.last_released_sha = sha;
+              if (tag) cur.last_release_tag = tag;
+              cur.updated_at = new Date().toISOString();
+              writeFileSync("source-target.json", JSON.stringify(cur, null, 2) + "\n");
+              SYNC_CURSOR
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add source-target.json
+              if ! git diff --cached --quiet; then
+                git commit -m "chore(release): reconcile last_released_sha with ci-release-ota@${MAIN_SHA:0:7}"
+                git push origin main --force-with-lease || true
+              fi
+            fi
+            echo "EndlessInvok main ($MAIN_SHA) already covered by ci-release-ota (${PUBLISHED_OTA_TAG:-verified}); skipping release."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          echo "Triggering release for EndlessInvok main@${MAIN_SHA:0:7} (last_released_sha=${LAST_SHA:-none}, ci_release_ota_sha=${PUBLISHED_OTA_SHA:-unverified}, ci_release_ota_tag=${PUBLISHED_OTA_TAG:-none}, force=${FORCE_RELEASE:-false})"
 
           rm -rf "$RUNNER_TEMP/probe-src"
           if ! git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/probe-src" >/dev/null 2>&1; then
@@ -87,7 +129,7 @@ jobs:
           POCKET_BUILD="$(node -e 'console.log(Number(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).build || 36))' "$RUNNER_TEMP/probe-src/pocket.json")"
           rm -rf "$RUNNER_TEMP/probe-src"
 
-          MAX_TAG_BUILD="$(node --input-type=module << 'RESOLVE_MAX_BUILD'
+          MAX_TAG_BUILD="$(PUBLISHED_OTA_TAG="$PUBLISHED_OTA_TAG" node --input-type=module << 'RESOLVE_MAX_BUILD'
           import { execFileSync } from "node:child_process";
           import { readFileSync } from "node:fs";
 
@@ -96,14 +138,18 @@ jobs:
             const m = /-b([0-9]+)$/.exec(String(tag || "").trim());
             if (m) max = Math.max(max, Number(m[1]));
           };
-          try {
-            const out = execFileSync(
-              "gh",
-              ["release", "list", "--repo", process.env.CI_REPO || "", "--limit", "50", "--json", "tagName"],
-              { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-            );
-            for (const r of JSON.parse(out || "[]")) bump(r.tagName);
-          } catch {}
+          for (const repo of [process.env.CI_REPO || "", "CodeEagle/endlessinvok-releases"]) {
+            if (!repo) continue;
+            try {
+              const out = execFileSync(
+                "gh",
+                ["release", "list", "--repo", repo, "--limit", "50", "--json", "tagName"],
+                { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+              );
+              for (const r of JSON.parse(out || "[]")) bump(r.tagName);
+            } catch {}
+          }
+          bump(process.env.PUBLISHED_OTA_TAG || "");
           try {
             const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
             bump(cur.last_release_tag);
@@ -118,40 +164,18 @@ jobs:
           NEXT_BUILD=$(( POCKET_BUILD > MAX_TAG_BUILD + 1 ? POCKET_BUILD : MAX_TAG_BUILD + 1 ))
           NEXT_TAG="v${POCKET_VERSION}-b${NEXT_BUILD}"
 
-          node --input-type=module - "$MAIN_SHA" "$NEXT_TAG" << 'UPDATE_TARGET'
-          import { readFileSync, writeFileSync } from "node:fs";
-          const [sha, tag] = process.argv.slice(2);
-          const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
-          cur.source_ref = "main";
-          cur.source_sha = sha;
-          cur.last_released_sha = sha;
-          cur.last_release_tag = tag;
-          cur.updated_at = new Date().toISOString();
-          writeFileSync("source-target.json", JSON.stringify(cur, null, 2) + "\n");
-          UPDATE_TARGET
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add source-target.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(release): sync EndlessInvok main@${MAIN_SHA:0:7} -> ${NEXT_TAG}"
-            git tag -f "$NEXT_TAG"
-            git push origin main --force-with-lease
-            git push -f origin "$NEXT_TAG" || true
-          fi
-
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "source_sha=${MAIN_SHA}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Queued auto-release ${NEXT_TAG} for EndlessInvok@${MAIN_SHA:0:7}"
+          echo "Queued auto-release ${NEXT_TAG} for EndlessInvok@${MAIN_SHA:0:7} (cursor will advance only after ci-release-ota verifies publish)"
 
       - name: Cleanup Probe Workspace & Keys
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/probe-src" "$RUNNER_TEMP/id_ed25519"
+          rm -rf -- "$RUNNER_TEMP/probe-src" "$RUNNER_TEMP/probe-ota" "$RUNNER_TEMP/id_ed25519"
 
   release:
-    name: Run Zero-Leak Mobile Release (OTA + Android APK + iOS TestFlight)
+    name: Run Zero-Leak Mobile Release (Fast OTA + Android APK + iOS TestFlight)
     needs: check-main
     if: ${{ needs.check-main.outputs.should_release == 'true' }}
     uses: ./.github/workflows/release-mobile.yml
@@ -164,3 +188,84 @@ jobs:
       publish_ota_mirror: true
       upload_testflight: true
     secrets: inherit
+
+  finalize-cursor:
+    name: Advance last_released_sha Only After Verified OTA Publish
+    needs:
+      - check-main
+      - release
+    if: ${{ always() && needs.check-main.outputs.should_release == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Latest Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify ci-release-ota Coverage & Advance Released Cursor
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          TARGET_SHA: ${{ needs.check-main.outputs.source_sha }}
+          TARGET_TAG: ${{ needs.check-main.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null || true
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+
+          PUBLISHED_OTA_SHA=""
+          PUBLISHED_OTA_TAG=""
+          rm -rf "$RUNNER_TEMP/verify-ota"
+          if git clone --depth=1 --branch ci-release-ota ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/verify-ota" >/dev/null 2>&1 \
+            || git clone --depth=1 --branch ci-release-ota git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/verify-ota" >/dev/null 2>&1; then
+            if [[ -f "$RUNNER_TEMP/verify-ota/source-sha.txt" ]]; then
+              PUBLISHED_OTA_SHA="$(tr -d '[:space:]' < "$RUNNER_TEMP/verify-ota/source-sha.txt")"
+            fi
+            if [[ -f "$RUNNER_TEMP/verify-ota/release-tag.txt" ]]; then
+              PUBLISHED_OTA_TAG="$(tr -d '[:space:]' < "$RUNNER_TEMP/verify-ota/release-tag.txt")"
+            fi
+          fi
+          rm -rf "$RUNNER_TEMP/verify-ota"
+
+          if [[ "$PUBLISHED_OTA_SHA" != "$TARGET_SHA" ]]; then
+            echo "::error::ci-release-ota (${PUBLISHED_OTA_SHA:-none}) does not yet match target SHA ${TARGET_SHA}; refusing to advance last_released_sha so next poll retries automatically."
+            exit 1
+          fi
+
+          EFFECTIVE_TAG="${PUBLISHED_OTA_TAG:-$TARGET_TAG}"
+          git fetch origin main
+          git checkout -B main origin/main
+
+          node --input-type=module - "$TARGET_SHA" "$EFFECTIVE_TAG" << 'UPDATE_TARGET'
+          import { readFileSync, writeFileSync } from "node:fs";
+          const [sha, tag] = process.argv.slice(2);
+          const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
+          cur.source_ref = "main";
+          if (!cur.source_sha || cur.source_sha === sha) {
+            cur.source_sha = sha;
+          }
+          cur.last_released_sha = sha;
+          cur.last_release_tag = tag;
+          cur.updated_at = new Date().toISOString();
+          writeFileSync("source-target.json", JSON.stringify(cur, null, 2) + "\n");
+          UPDATE_TARGET
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source-target.json
+          git tag -f "$EFFECTIVE_TAG"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): confirm OTA ${EFFECTIVE_TAG} for EndlessInvok main@${TARGET_SHA:0:7}"
+            git push origin main --force-with-lease
+          fi
+          git push -f origin "$EFFECTIVE_TAG" || true
+          echo "Confirmed OTA ${EFFECTIVE_TAG} for EndlessInvok@${TARGET_SHA:0:7} and advanced last_released_sha."
+
+      - name: Cleanup Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/verify-ota" "$RUNNER_TEMP/id_ed25519"
