@@ -432,6 +432,80 @@ jobs:
           });
           UPLOAD_NODE
 
+      - name: Prune Old OTA Releases & Tags (Keep Latest 2)
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ steps.meta.outputs.target_tag }}
+          TARGET_REPO: ${{ github.repository }}
+          KEEP_RELEASES: "2"
+        run: |
+          set -euo pipefail
+          node - << 'PRUNE_NODE'
+          const token = String(process.env.GH_TOKEN || "").trim();
+          const repo = String(process.env.TARGET_REPO || "").trim();
+          const targetTag = String(process.env.TARGET_TAG || "").trim();
+          const keepCount = Math.max(1, Number(process.env.KEEP_RELEASES || "2") || 2);
+          if (!token || !repo) process.exit(0);
+
+          const headers = {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "endlessinvok-ota-prune",
+          };
+
+          async function listReleases() {
+            const out = [];
+            for (let page = 1; page <= 10; page++) {
+              const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}`, { headers });
+              if (!res.ok) throw new Error(`list releases HTTP ${res.status}`);
+              const chunk = await res.json();
+              if (!Array.isArray(chunk) || chunk.length === 0) break;
+              out.push(...chunk);
+              if (chunk.length < 100) break;
+            }
+            return out;
+          }
+
+          async function main() {
+            const releases = await listReleases();
+            const parsed = [];
+            for (const r of releases) {
+              if (r.draft) continue;
+              const m = /^v\d+\.\d+\.\d+-b(\d+)$/.exec(String(r.tag_name || ""));
+              if (m) parsed.push({ id: r.id, tag: r.tag_name, build: Number(m[1]) });
+            }
+            parsed.sort((a, b) => b.build - a.build || b.tag.localeCompare(a.tag));
+            const keepSet = new Set();
+            if (targetTag) keepSet.add(targetTag);
+            for (const item of parsed) {
+              if (keepSet.size >= keepCount) break;
+              keepSet.add(item.tag);
+            }
+            let deleted = 0;
+            for (const item of parsed) {
+              if (keepSet.has(item.tag)) continue;
+              try {
+                const delRel = await fetch(`https://api.github.com/repos/${repo}/releases/${item.id}`, { method: "DELETE", headers });
+                if (!delRel.ok && delRel.status !== 404) {
+                  console.warn(`[ota-prune] Warn deleting release ${item.tag}: HTTP ${delRel.status}`);
+                  continue;
+                }
+                const delTag = await fetch(`https://api.github.com/repos/${repo}/git/refs/tags/${encodeURIComponent(item.tag)}`, { method: "DELETE", headers });
+                if (!delTag.ok && delTag.status !== 404 && delTag.status !== 422) {
+                  console.warn(`[ota-prune] Warn deleting tag ${item.tag}: HTTP ${delTag.status}`);
+                }
+                deleted++;
+              } catch (err) {
+                console.warn(`[ota-prune] Warn pruning ${item.tag}: ${err?.message || err}`);
+              }
+            }
+            console.log(`[ota-prune] Repo=${repo} kept=[${[...keepSet].join(",")}] deleted=${deleted}`);
+          }
+
+          main().catch((err) => console.warn("[ota-prune] Non-fatal error:", err?.message || err));
+          PRUNE_NODE
+
       - name: Cleanup Temporary ota-stage Branch
         if: success()
         env:
