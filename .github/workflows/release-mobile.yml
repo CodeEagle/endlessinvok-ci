@@ -390,6 +390,10 @@ jobs:
 
       - name: Run Compliance, Unit Gate & 100-Fusion QA
         working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          SHANHAI_OTA_SIGNING_JSON: ${{ secrets.SHANHAI_OTA_SIGNING_JSON }}
+          SHANHAI_OTA_PRIVATE_KEY_PEM: ${{ secrets.SHANHAI_OTA_PRIVATE_KEY_PEM }}
+          SHANHAI_OTA_KEY_ID: ${{ secrets.SHANHAI_OTA_KEY_ID }}
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ci-logs/guest.log"
