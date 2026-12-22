@@ -84,8 +84,8 @@ env:
 jobs:
   build-and-verify-guest:
     name: Cloud Build QJBC/PAK + Compliance/Unit Gate + Sign OTA
-    runs-on: macos-26
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       source_sha: ${{ steps.src.outputs.sha }}
       target_tag: ${{ steps.meta.outputs.target_tag }}
@@ -217,24 +217,75 @@ jobs:
           console.log(`[release:meta] Resolved tag=${targetTag} (version=${version}, build=${build})`);
           RESOLVE_META
 
-      - name: Cache npm Registry Tarballs
+      - name: Setup Bun 1.3.9
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.9"
+
+      - name: Setup Rust 1.98.1
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+
+      - name: Install Ubuntu Build Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patch build-essential pkg-config
+
+      - name: Cache npm, Cargo & Prebuilt Linux Pocket Toolchain
         uses: actions/cache@v5
         with:
-          path: ~/.npm
-          key: endlessinvok-npm-${{ runner.os }}-${{ hashFiles('**/package.json') }}
+          path: |
+            ~/.npm
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.cache/shanhai-pocket-linux
+          key: shanhai-pocket-linux-v1-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
-            endlessinvok-npm-${{ runner.os }}-
+            shanhai-pocket-linux-v1-${{ runner.os }}-
 
-      - name: Install Official Pocket Standalone SDK
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build or Restore Official Pocket Linux Toolchain
         run: |
           set -euo pipefail
-          SDK_DIR="$RUNNER_TEMP/pocket-sdk"
-          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs \
-            | node --input-type=module - --dir="$SDK_DIR" --no-start >> "$RUNNER_TEMP/ci-logs/guest.log" 2>&1
+          LOG="$RUNNER_TEMP/ci-logs/guest.log"
+          SDK_DIR="$RUNNER_TEMP/work/FPKit/pocket/sdk"
+          OPEN_SDK_SHA="$(git -C "$RUNNER_TEMP/work/FPKit/pocket" rev-parse HEAD)"
+          CACHE_DIR="$HOME/.cache/shanhai-pocket-linux/$OPEN_SDK_SHA"
+          cd "$SDK_DIR"
+          python3 scripts/prepare_upstream.py >> "$LOG" 2>&1
+          bun install --frozen-lockfile --cwd .cache/pocketjs >> "$LOG" 2>&1
+          npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund >> "$LOG" 2>&1
+          if [[ -f "$CACHE_DIR/libpocket_flutter.so" && -f "$CACHE_DIR/toolchain-package/manifest.json" ]]; then
+            mkdir -p packages/pocket_flutter/linux/lib .pocket-build
+            cp -f "$CACHE_DIR/libpocket_flutter.so" packages/pocket_flutter/linux/lib/libpocket_flutter.so
+            rm -rf .pocket-build/toolchain-package
+            cp -R "$CACHE_DIR/toolchain-package" .pocket-build/toolchain-package
+          else
+            GNU_VERSION_SCRIPT="$SDK_DIR/native/exported_symbols_gnu.lds"
+            RUSTFLAGS="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--version-script=$GNU_VERSION_SCRIPT" \
+              cargo build --locked --release --manifest-path native/Cargo.toml --lib >> "$LOG" 2>&1
+            cargo build --locked --release --manifest-path native/Cargo.toml --bin pocket_probe --bin pocketjs_bytecode >> "$LOG" 2>&1
+            mkdir -p packages/pocket_flutter/linux/lib
+            cp -f native/target/release/libpocket_flutter.so packages/pocket_flutter/linux/lib/libpocket_flutter.so
+            strip --strip-unneeded packages/pocket_flutter/linux/lib/libpocket_flutter.so || true
+            PKG_VER="$(node -p 'require("./package.json").version')"
+            bun scripts/package_toolchain.ts --out=.pocket-build/toolchain-package --force --version="$PKG_VER" >> "$LOG" 2>&1
+            mkdir -p "$CACHE_DIR"
+            cp -f packages/pocket_flutter/linux/lib/libpocket_flutter.so "$CACHE_DIR/libpocket_flutter.so"
+            rm -rf "$CACHE_DIR/toolchain-package"
+            cp -R .pocket-build/toolchain-package "$CACHE_DIR/toolchain-package"
+          fi
+          ln -sfn "$SDK_DIR/.cache/pocketjs/node_modules" "$SDK_DIR/.pocket-build/toolchain-package/node_modules"
+          ln -sfn "$SDK_DIR/.cache/pocketjs/node_modules" "$SDK_DIR/.pocket-build/toolchain-package/compiler/node_modules"
+          BUN_BIN="$(command -v bun)"
+          POCKET_TOOLS_PACKAGE="$SDK_DIR/.pocket-build/toolchain-package" POCKET_BUN="$BUN_BIN" node scripts/toolchain.mjs doctor >> "$LOG" 2>&1
           echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "Pocket SDK installed"
+          echo "POCKET_TOOLS_PACKAGE=$SDK_DIR/.pocket-build/toolchain-package" >> "$GITHUB_ENV"
+          echo "POCKET_BUN=$BUN_BIN" >> "$GITHUB_ENV"
+          echo "POCKET_EDITOR_BUN=$BUN_BIN" >> "$GITHUB_ENV"
+          echo "POCKET_NATIVE_LIBRARY=$SDK_DIR/packages/pocket_flutter/linux/lib/libpocket_flutter.so" >> "$GITHUB_ENV"
+          echo "Pocket Linux SDK installed"
 
       - name: Run Compliance, Unit, Check, Lint, QA & Bytecode Build Gate
         working-directory: ${{ runner.temp }}/work/EndlessInvok
@@ -354,13 +405,42 @@ jobs:
     needs:
       - build-and-verify-guest
     continue-on-error: true
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Setup Node.js 24
         uses: actions/setup-node@v5
         with:
           node-version: "24"
+
+      - name: Setup Bun 1.3.9
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.9"
+
+      - name: Setup Rust 1.98.1
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+
+      - name: Install Ubuntu Native & Font Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patch build-essential pkg-config fonts-droid-fallback
+          sudo mkdir -p /Library/Fonts
+          sudo cp -f /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf "/Library/Fonts/Arial Unicode.ttf"
+
+      - name: Cache Cargo & Prebuilt Linux Pocket Toolchain
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.cache/shanhai-pocket-linux
+          key: shanhai-pocket-linux-v1-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            shanhai-pocket-linux-v1-${{ runner.os }}-
 
       - name: Setup Flutter Stable
         uses: subosito/flutter-action@v2
@@ -415,16 +495,47 @@ jobs:
             fs.writeFileSync(p + "/flutter/pubspec.yaml", pub);
           '
 
-      - name: Install Official Pocket Standalone SDK
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build or Restore Official Pocket Linux Toolchain & FFI
         run: |
           set -euo pipefail
-          SDK_DIR="$RUNNER_TEMP/pocket-sdk"
-          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs \
-            | node --input-type=module - --dir="$SDK_DIR" --no-start >> "$RUNNER_TEMP/ci-logs/guest-e2e.log" 2>&1
+          LOG="$RUNNER_TEMP/ci-logs/guest-e2e.log"
+          SDK_DIR="$RUNNER_TEMP/work/FPKit/pocket/sdk"
+          OPEN_SDK_SHA="$(git -C "$RUNNER_TEMP/work/FPKit/pocket" rev-parse HEAD)"
+          CACHE_DIR="$HOME/.cache/shanhai-pocket-linux/$OPEN_SDK_SHA"
+          cd "$SDK_DIR"
+          python3 scripts/prepare_upstream.py >> "$LOG" 2>&1
+          bun install --frozen-lockfile --cwd .cache/pocketjs >> "$LOG" 2>&1
+          npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund >> "$LOG" 2>&1
+          if [[ -f "$CACHE_DIR/libpocket_flutter.so" && -f "$CACHE_DIR/toolchain-package/manifest.json" ]]; then
+            mkdir -p packages/pocket_flutter/linux/lib .pocket-build
+            cp -f "$CACHE_DIR/libpocket_flutter.so" packages/pocket_flutter/linux/lib/libpocket_flutter.so
+            rm -rf .pocket-build/toolchain-package
+            cp -R "$CACHE_DIR/toolchain-package" .pocket-build/toolchain-package
+          else
+            GNU_VERSION_SCRIPT="$SDK_DIR/native/exported_symbols_gnu.lds"
+            RUSTFLAGS="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--version-script=$GNU_VERSION_SCRIPT" \
+              cargo build --locked --release --manifest-path native/Cargo.toml --lib >> "$LOG" 2>&1
+            cargo build --locked --release --manifest-path native/Cargo.toml --bin pocket_probe --bin pocketjs_bytecode >> "$LOG" 2>&1
+            mkdir -p packages/pocket_flutter/linux/lib
+            cp -f native/target/release/libpocket_flutter.so packages/pocket_flutter/linux/lib/libpocket_flutter.so
+            strip --strip-unneeded packages/pocket_flutter/linux/lib/libpocket_flutter.so || true
+            PKG_VER="$(node -p 'require("./package.json").version')"
+            bun scripts/package_toolchain.ts --out=.pocket-build/toolchain-package --force --version="$PKG_VER" >> "$LOG" 2>&1
+            mkdir -p "$CACHE_DIR"
+            cp -f packages/pocket_flutter/linux/lib/libpocket_flutter.so "$CACHE_DIR/libpocket_flutter.so"
+            rm -rf "$CACHE_DIR/toolchain-package"
+            cp -R .pocket-build/toolchain-package "$CACHE_DIR/toolchain-package"
+          fi
+          ln -sfn "$SDK_DIR/.cache/pocketjs/node_modules" "$SDK_DIR/.pocket-build/toolchain-package/node_modules"
+          ln -sfn "$SDK_DIR/.cache/pocketjs/node_modules" "$SDK_DIR/.pocket-build/toolchain-package/compiler/node_modules"
+          BUN_BIN="$(command -v bun)"
+          POCKET_TOOLS_PACKAGE="$SDK_DIR/.pocket-build/toolchain-package" POCKET_BUN="$BUN_BIN" node scripts/toolchain.mjs doctor >> "$LOG" 2>&1
           echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "Pocket SDK installed for async E2E review"
+          echo "POCKET_TOOLS_PACKAGE=$SDK_DIR/.pocket-build/toolchain-package" >> "$GITHUB_ENV"
+          echo "POCKET_BUN=$BUN_BIN" >> "$GITHUB_ENV"
+          echo "POCKET_EDITOR_BUN=$BUN_BIN" >> "$GITHUB_ENV"
+          echo "POCKET_NATIVE_LIBRARY=$SDK_DIR/packages/pocket_flutter/linux/lib/libpocket_flutter.so" >> "$GITHUB_ENV"
+          echo "Pocket Linux SDK installed for async E2E review"
 
       - name: Run Async Pocket Full-Page E2E & Flutter 180-Frame Simulator Review
         working-directory: ${{ runner.temp }}/work/EndlessInvok
@@ -463,21 +574,7 @@ jobs:
             rm -f pubspec.lock
             flutter pub get >> "$LOG" 2>&1
             flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
-            NATIVE_LIB="$POCKET_SDK_ROOT/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
-            if [[ ! -f "$NATIVE_LIB" ]]; then
-              NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.dylib"
-            fi
-            if [[ ! -f "$NATIVE_LIB" ]]; then
-              STATIC_A="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/macos/Frameworks/libpocket_flutter.a"
-              if [[ -f "$STATIC_A" ]]; then
-                NATIVE_LIB="$RUNNER_TEMP/libpocket_flutter.dylib"
-                clang -dynamiclib \
-                  -Wl,-force_load,"$STATIC_A" \
-                  -lc++ -lc -lm -liconv \
-                  -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Foundation -framework Security \
-                  -o "$NATIVE_LIB" >> "$LOG" 2>&1
-              fi
-            fi
+            NATIVE_LIB="${POCKET_NATIVE_LIBRARY:-$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so}"
             POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
             SHANHAI_REQUIRE_NATIVE_LIB=1 \
             SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
@@ -970,6 +1067,7 @@ jobs:
       - build-and-verify-guest
       - publish-ota-release
     if: ${{ (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call') || inputs.upload_testflight != false }}
+    continue-on-error: true
     runs-on: macos-26
     timeout-minutes: 45
     steps:
