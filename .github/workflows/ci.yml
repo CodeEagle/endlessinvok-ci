@@ -163,10 +163,17 @@ jobs:
         run: |
           rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/sync-ci-unit" "$RUNNER_TEMP/id_ed25519"
 
-  pocket-native-full-e2e:
-    name: Cloud Guest Build + Pocket Native Full-Page E2E & Flutter Host Gate (Ubuntu)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  compile-and-probe-win:
+    name: Cloud Guest Bytecode Build + Pocket Native Probe Full-Page E2E (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha: ${{ steps.src.outputs.sha }}
+      build_outcome: ${{ steps.build_guest.outcome }}
+      pocket_e2e_outcome: ${{ steps.pocket_e2e.outcome }}
     steps:
       - name: Checkout Public CI Repo
         uses: actions/checkout@v5
@@ -178,36 +185,7 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Setup Bun 1.3.9
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.9"
-
-      - name: Setup Rust 1.98.1
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.98.1"
-
-      - name: Install Ubuntu Native, Font & Visual Gate Dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq patch build-essential pkg-config python3-numpy python3-pil fonts-droid-fallback
-          sudo mkdir -p /Library/Fonts
-          sudo cp -f /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf "/Library/Fonts/Arial Unicode.ttf"
-
-      - name: Cache Cargo & Prebuilt Linux Pocket Toolchain
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            ~/.cache/shanhai-pocket-linux
-          key: shanhai-pocket-linux-v1-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: |
-            shanhai-pocket-linux-v1-${{ runner.os }}-
-
-      - name: Resolve Target Ref & Checkout Private Source + Open SDK
+      - name: Resolve Target Ref & Checkout Private Source
         id: src
         env:
           ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
@@ -227,131 +205,66 @@ jobs:
             TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
           fi
           TARGET_REF="${TARGET_REF:-main}"
-          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
-          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
-          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
-          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          WORK_ROOT="$(cygpath -m "$RUNNER_TEMP/work")"
+          LOG_DIR="$(cygpath -m "$RUNNER_TEMP/ci-logs")"
+          KEY_PATH="$(cygpath -m "$RUNNER_TEMP/id_ed25519")"
+          mkdir -p "$WORK_ROOT" "$LOG_DIR"
+          LOG="$LOG_DIR/e2e-win.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" | tr -d '\r' > "$KEY_PATH"
+          chmod 600 "$KEY_PATH" || true
           if [[ -n "$TARGET_SHA" ]]; then
             echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
           fi
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          export GIT_SSH_COMMAND="ssh -i \"$KEY_PATH\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
           CLONED=0
           for attempt in 1 2 3 4; do
-            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
-            if git clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
-              || git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+            rm -rf "$WORK_ROOT/EndlessInvok"
+            if git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1 \
+              || git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1; then
               CLONED=1
               break
             fi
             sleep $((attempt * 3))
           done
           if [[ "$CLONED" != "1" ]]; then
-            echo "::error::Failed to clone EndlessInvok after 4 dual-port attempts" | tee -a "$LOG"
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
             exit 1
           fi
           if [[ -n "$TARGET_SHA" ]]; then
             for attempt in 1 2 3; do
-              if git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+              if git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
                 break
               fi
               sleep 3
             done
-            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+            git -C "$WORK_ROOT/EndlessInvok" -c core.autocrlf=false checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
           fi
-          ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
-          if [[ -n "$TARGET_SHA" && "$ACTUAL_SHA" != "$TARGET_SHA" ]]; then
-            echo "::error::Resolved SHA mismatch" | tee -a "$LOG"
-            exit 1
-          fi
-          SDK_CLONED=0
-          for attempt in 1 2 3; do
-            rm -rf "$RUNNER_TEMP/work/FPKit/pocket"
-            if git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1; then
-              SDK_CLONED=1
-              break
-            fi
-            sleep $((attempt * 3))
-          done
-          if [[ "$SDK_CLONED" != "1" ]]; then
-            echo "::error::Failed to clone PocketFlutter/pocket-open-sdk" | tee -a "$LOG"
-            exit 1
-          fi
+          ACTUAL_SHA="$(git -C "$WORK_ROOT/EndlessInvok" rev-parse HEAD)"
           echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
-          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7}"
 
-      - name: Push Runner Started Heartbeat to Private EndlessInvok Branch
-        if: steps.src.outputs.sha != ''
+      - name: Install Official Pocket Standalone SDK (win32-x64)
+        timeout-minutes: 5
         env:
-          SOURCE_SHA: ${{ steps.src.outputs.sha }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          STAGE="$RUNNER_TEMP/sync-ci-start"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
-          cd "$STAGE"
-          git init -q
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-          printf '{"workflow":"ci.yml","job":"pocket-native-full-e2e","status":"in_progress","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
-            "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
-          git add -A
-          git commit -q -m "ci(e2e): ${SOURCE_SHA:0:7} (in_progress)"
-          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
-          git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 \
-            || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-e2e-status >/dev/null 2>&1 || true
-
-      - name: Build or Restore Official Pocket Linux Toolchain & FFI
-        timeout-minutes: 10
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
-          SDK_DIR="$RUNNER_TEMP/work/FPKit/pocket/sdk"
-          OPEN_SDK_SHA="$(git -C "$RUNNER_TEMP/work/FPKit/pocket" rev-parse HEAD)"
-          CACHE_DIR="$HOME/.cache/shanhai-pocket-linux/$OPEN_SDK_SHA"
-          cd "$SDK_DIR"
-          python3 scripts/prepare_upstream.py >> "$LOG" 2>&1
-          bun install --frozen-lockfile --cwd .cache/pocketjs >> "$LOG" 2>&1
-          npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund >> "$LOG" 2>&1
-          if [[ -f "$CACHE_DIR/libpocket_flutter.so" && -f "$CACHE_DIR/toolchain-package/manifest.json" ]]; then
-            mkdir -p packages/pocket_flutter/linux/lib .pocket-build
-            cp -f "$CACHE_DIR/libpocket_flutter.so" packages/pocket_flutter/linux/lib/libpocket_flutter.so
-            rm -rf .pocket-build/toolchain-package
-            cp -R "$CACHE_DIR/toolchain-package" .pocket-build/toolchain-package
-            echo "Restored cached Linux Pocket toolchain (${OPEN_SDK_SHA:0:8})" >> "$LOG"
-          else
-            GNU_VERSION_SCRIPT="$SDK_DIR/native/exported_symbols_gnu.lds"
-            RUSTFLAGS="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--version-script=$GNU_VERSION_SCRIPT" \
-              cargo build --locked --release --manifest-path native/Cargo.toml --lib >> "$LOG" 2>&1
-            cargo build --locked --release --manifest-path native/Cargo.toml --bin pocket_probe --bin pocketjs_bytecode >> "$LOG" 2>&1
-            mkdir -p packages/pocket_flutter/linux/lib
-            cp -f native/target/release/libpocket_flutter.so packages/pocket_flutter/linux/lib/libpocket_flutter.so
-            strip --strip-unneeded packages/pocket_flutter/linux/lib/libpocket_flutter.so || true
-            PKG_VER="$(node -p 'require("./package.json").version')"
-            bun scripts/package_toolchain.ts --out=.pocket-build/toolchain-package --force --version="$PKG_VER" >> "$LOG" 2>&1
-            mkdir -p "$CACHE_DIR"
-            cp -f packages/pocket_flutter/linux/lib/libpocket_flutter.so "$CACHE_DIR/libpocket_flutter.so"
-            rm -rf "$CACHE_DIR/toolchain-package"
-            cp -R .pocket-build/toolchain-package "$CACHE_DIR/toolchain-package"
-          fi
-          ln -sfn "$SDK_DIR/.cache/pocketjs/node_modules" "$SDK_DIR/.pocket-build/toolchain-package/node_modules"
-          ln -sfn "$SDK_DIR/.cache/pocketjs/node_modules" "$SDK_DIR/.pocket-build/toolchain-package/compiler/node_modules"
-          BUN_BIN="$(command -v bun)"
-          POCKET_TOOLS_PACKAGE="$SDK_DIR/.pocket-build/toolchain-package" POCKET_BUN="$BUN_BIN" node scripts/toolchain.mjs doctor >> "$LOG" 2>&1
+          SDK_DIR="$(cygpath -m "$RUNNER_TEMP/pocket-sdk")"
+          INST_MJS="$(cygpath -m "$RUNNER_TEMP/install_studio.mjs")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/e2e-win.log")"
+          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS"
+          node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1
           echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "POCKET_TOOLS_PACKAGE=$SDK_DIR/.pocket-build/toolchain-package" >> "$GITHUB_ENV"
-          echo "POCKET_BUN=$BUN_BIN" >> "$GITHUB_ENV"
-          echo "POCKET_EDITOR_BUN=$BUN_BIN" >> "$GITHUB_ENV"
-          echo "POCKET_NATIVE_LIBRARY=$SDK_DIR/packages/pocket_flutter/linux/lib/libpocket_flutter.so" >> "$GITHUB_ENV"
-          echo "Pocket Linux SDK toolchain ready"
+          echo "Pocket win32-x64 SDK installed"
 
       - name: Typecheck, Lint & Cloud Build QJBC/PAK
         id: build_guest
-        timeout-minutes: 5
+        continue-on-error: true
+        timeout-minutes: 6
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
-          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/e2e-win.log")"
           npm run check >> "$LOG" 2>&1
           echo "npm run check: passed"
           npm run lint >> "$LOG" 2>&1
@@ -361,16 +274,116 @@ jobs:
 
       - name: Run Pocket Full-Page E2E Gate
         id: pocket_e2e
+        if: steps.build_guest.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 7
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
-          npm run test:e2e:pocket >> "$RUNNER_TEMP/ci-logs/e2e.log" 2>&1
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/e2e-win.log")"
+          npm run test:e2e:pocket >> "$LOG" 2>&1
           echo "npm run test:e2e:pocket: passed"
 
+      - name: Encrypt & Stage Guest Build + Probe E2E Artifacts
+        if: always() && steps.src.outputs.sha != ''
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(cygpath -m "$RUNNER_TEMP/work/EndlessInvok")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/e2e-win.log")"
+          ENC_OUT="$(cygpath -m "$RUNNER_TEMP/ci-guest-enc/ci-guest-and-probe.enc")"
+          mkdir -p "$WORK_DIR/artifacts" "$WORK_DIR/build/pocket"
+          if [[ -f "$LOG" ]]; then
+            cp -f "$LOG" "$WORK_DIR/artifacts/e2e-win.log"
+          fi
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$ENC_OUT" "$WORK_DIR" build/pocket artifacts
+
+      - name: Upload Encrypted Guest & Probe Bundle
+        if: always() && steps.src.outputs.sha != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ci-guest-and-probe-enc
+          path: ${{ runner.temp }}/ci-guest-enc/ci-guest-and-probe.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ci-guest-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
+
+  pocket-native-full-e2e:
+    name: Flutter Native Host 180-Frame Simulator & v54 A+D Visual Gate (Ubuntu)
+    needs:
+      - compile-and-probe-win
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install Python Pillow, NumPy & Headless CJK Font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-numpy python3-pil fonts-droid-fallback
+          sudo mkdir -p /Library/Fonts
+          sudo cp -f /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf "/Library/Fonts/Arial Unicode.ttf"
+
+      - name: Download Encrypted Guest & Probe Bundle
+        if: needs.compile-and-probe-win.outputs.sha != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ci-guest-and-probe-enc
+          path: ${{ runner.temp }}/ci-guest-enc
+
+      - name: Checkout Private Source + Open SDK & Decrypt Guest Bundle
+        id: src
+        if: needs.compile-and-probe-win.outputs.sha != ''
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.compile-and-probe-win.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
+          LOG="$RUNNER_TEMP/ci-logs/e2e.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/ci-guest-enc/ci-guest-and-probe.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+          if [[ -f "$RUNNER_TEMP/work/EndlessInvok/artifacts/e2e-win.log" ]]; then
+            cat "$RUNNER_TEMP/work/EndlessInvok/artifacts/e2e-win.log" >> "$LOG"
+          fi
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+
       - name: Setup Flutter Stable
-        if: steps.build_guest.outcome == 'success'
+        if: needs.compile-and-probe-win.outputs.build_outcome == 'success'
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
@@ -378,9 +391,9 @@ jobs:
 
       - name: Execute Flutter Host Cold-Start & Simulator Gate
         id: flutter_sim
-        if: steps.build_guest.outcome == 'success'
+        if: needs.compile-and-probe-win.outputs.build_outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 7
+        timeout-minutes: 8
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
@@ -392,9 +405,9 @@ jobs:
           flutter pub get >> "$LOG" 2>&1
           flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1
           echo "ota_config_and_host_test: passed"
-          NATIVE_LIB="${POCKET_NATIVE_LIBRARY:-$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so}"
+          NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so"
           if [[ ! -f "$NATIVE_LIB" ]]; then
-            echo "::error::Missing Linux Pocket FFI library at $NATIVE_LIB" >> "$LOG"
+            echo "::error::Missing Linux libpocket_flutter.so at $NATIVE_LIB" >> "$LOG"
             exit 1
           fi
           POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
@@ -405,7 +418,7 @@ jobs:
 
       - name: Enforce v54 A+D Pixel & Anti-Slop Visual Regression Gate
         id: visual_gate
-        if: steps.build_guest.outcome == 'success'
+        if: needs.compile-and-probe-win.outputs.build_outcome == 'success'
         continue-on-error: true
         timeout-minutes: 3
         working-directory: ${{ runner.temp }}/work/EndlessInvok
@@ -424,11 +437,15 @@ jobs:
 
       - name: Enforce All E2E, Simulator & Visual Gate Outcomes
         if: always()
+        env:
+          BUILD_OUTCOME: ${{ needs.compile-and-probe-win.outputs.build_outcome }}
+          POCKET_E2E_OUTCOME: ${{ needs.compile-and-probe-win.outputs.pocket_e2e_outcome }}
         run: |
           set -euo pipefail
-          echo "[ci-gate-outcomes] build_guest=${{ steps.build_guest.outcome }} pocket_e2e=${{ steps.pocket_e2e.outcome }} flutter_sim=${{ steps.flutter_sim.outcome }} visual_gate=${{ steps.visual_gate.outcome }}" >> "$RUNNER_TEMP/ci-logs/e2e.log"
-          if [[ "${{ steps.build_guest.outcome }}" != "success" || "${{ steps.pocket_e2e.outcome }}" != "success" || "${{ steps.flutter_sim.outcome }}" != "success" || "${{ steps.visual_gate.outcome }}" != "success" ]]; then
-            echo "::error::Blocking gate failure(s): build_guest=${{ steps.build_guest.outcome }}, pocket_e2e=${{ steps.pocket_e2e.outcome }}, flutter_sim=${{ steps.flutter_sim.outcome }}, visual_gate=${{ steps.visual_gate.outcome }}"
+          mkdir -p "$RUNNER_TEMP/ci-logs"
+          echo "[ci-gate-outcomes] build_guest=${BUILD_OUTCOME} pocket_e2e=${POCKET_E2E_OUTCOME} flutter_sim=${{ steps.flutter_sim.outcome }} visual_gate=${{ steps.visual_gate.outcome }}" >> "$RUNNER_TEMP/ci-logs/e2e.log"
+          if [[ "${BUILD_OUTCOME}" != "success" || "${POCKET_E2E_OUTCOME}" != "success" || "${{ steps.flutter_sim.outcome }}" != "success" || "${{ steps.visual_gate.outcome }}" != "success" ]]; then
+            echo "::error::Blocking gate failure(s): build_guest=${BUILD_OUTCOME}, pocket_e2e=${POCKET_E2E_OUTCOME}, flutter_sim=${{ steps.flutter_sim.outcome }}, visual_gate=${{ steps.visual_gate.outcome }}"
             exit 1
           fi
 
@@ -438,6 +455,8 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           SOURCE_SHA: ${{ steps.src.outputs.sha }}
           RUN_ID: ${{ github.run_id }}
+          BUILD_OUTCOME: ${{ needs.compile-and-probe-win.outputs.build_outcome }}
+          POCKET_E2E_OUTCOME: ${{ needs.compile-and-probe-win.outputs.pocket_e2e_outcome }}
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/sync-ci-e2e"
@@ -450,7 +469,7 @@ jobs:
           RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
           printf '{"workflow":"ci.yml","job":"pocket-native-full-e2e","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s","outcomes":{"build":"%s","pocketE2e":"%s","flutterSim":"%s","visualGate":"%s"}}\n' \
             "$JOB_STATUS" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-            "${{ steps.build_guest.outcome }}" "${{ steps.pocket_e2e.outcome }}" "${{ steps.flutter_sim.outcome }}" "${{ steps.visual_gate.outcome }}" > status.json
+            "$BUILD_OUTCOME" "$POCKET_E2E_OUTCOME" "${{ steps.flutter_sim.outcome }}" "${{ steps.visual_gate.outcome }}" > status.json
           if [[ -f "$RUNNER_TEMP/ci-logs/e2e.log" ]]; then
             grep -v -E "^  (image|raw): " "$RUNNER_TEMP/ci-logs/e2e.log" | tail -n 450 > e2e.log || tail -n 450 "$RUNNER_TEMP/ci-logs/e2e.log" > e2e.log
           fi
@@ -477,4 +496,4 @@ jobs:
       - name: Cleanup Private Workspace & Keys
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/sync-ci-start" "$RUNNER_TEMP/sync-ci-e2e" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/libpocket_flutter.dylib" "$RUNNER_TEMP/id_ed25519"
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ci-guest-enc" "$RUNNER_TEMP/sync-ci-e2e" "$RUNNER_TEMP/id_ed25519"
