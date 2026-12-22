@@ -349,11 +349,10 @@ jobs:
           name: compiled-guest-pocket-enc
           path: ${{ runner.temp }}/guest-pocket-enc
 
-      - name: Checkout Private Source, Open SDK & Unpack Compiled Guest
+      - name: Checkout Private Source & Open SDK
         id: src
         env:
           ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
-          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
           TARGET_SHA: ${{ needs.compile-guest-win.outputs.source_sha }}
           INPUT_REF: ${{ inputs.source_ref }}
         run: |
@@ -381,19 +380,11 @@ jobs:
           git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
           git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
-          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/guest-pocket-enc/compiled-guest-pocket.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
-          if [[ -f "$RUNNER_TEMP/work/EndlessInvok/artifacts/guest-win.log" ]]; then
-            cat "$RUNNER_TEMP/work/EndlessInvok/artifacts/guest-win.log" >> "$LOG"
-          fi
           echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
-          echo "Checked out & unpacked EndlessInvok@${TARGET_SHA:0:7}"
+          echo "Checked out EndlessInvok@${TARGET_SHA:0:7}"
 
       - name: Run Compliance, Unit Gate & 100-Fusion QA
         working-directory: ${{ runner.temp }}/work/EndlessInvok
-        env:
-          SHANHAI_OTA_SIGNING_JSON: ${{ secrets.SHANHAI_OTA_SIGNING_JSON }}
-          SHANHAI_OTA_PRIVATE_KEY_PEM: ${{ secrets.SHANHAI_OTA_PRIVATE_KEY_PEM }}
-          SHANHAI_OTA_KEY_ID: ${{ secrets.SHANHAI_OTA_KEY_ID }}
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ci-logs/guest.log"
@@ -401,6 +392,18 @@ jobs:
           npm test >> "$LOG" 2>&1
           npm run qa:100 >> "$LOG" 2>&1
           echo "Guest compliance, unit & 100-fusion QA gate: passed"
+
+      - name: Unpack Compiled Guest Pocket Artifacts
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/guest.log"
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/guest-pocket-enc/compiled-guest-pocket.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+          if [[ -f "$RUNNER_TEMP/work/EndlessInvok/artifacts/guest-win.log" ]]; then
+            cat "$RUNNER_TEMP/work/EndlessInvok/artifacts/guest-win.log" >> "$LOG"
+          fi
+          echo "Unpacked compiled guest pocket artifacts"
 
       - name: Sign Cloud-Built OTA Bundle (Ed25519) or Stage Verified Assets
         working-directory: ${{ runner.temp }}/work/EndlessInvok
