@@ -84,7 +84,7 @@ env:
 jobs:
   build-and-verify-guest:
     name: Cloud Build QJBC/PAK + Compliance/Unit Gate + Sign OTA
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     outputs:
       source_sha: ${{ steps.src.outputs.sha }}
@@ -354,7 +354,7 @@ jobs:
     needs:
       - build-and-verify-guest
     continue-on-error: true
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Setup Node.js 24

@@ -165,7 +165,7 @@ jobs:
 
   pocket-native-full-e2e:
     name: Cloud Guest Build + Pocket Native Full-Page E2E & Flutter Host Gate (macOS)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - name: Checkout Public CI Repo
@@ -365,7 +365,7 @@ jobs:
             echo "::error::Missing screenshot directories for visual gate" >> "$LOG"
             exit 1
           fi
-          python3 -m pip install --quiet --break-system-packages pillow numpy || python3 -m pip install --quiet pillow numpy
+          python3 -m pip install --quiet --break-system-packages pillow numpy || python3 -m pip install --quiet --user pillow numpy || python3 -m pip install --quiet pillow numpy
           python3 scripts/verify_v54_visual_gate.py \
             --flutter-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
             --pocket-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/pocket-e2e-shots" \
