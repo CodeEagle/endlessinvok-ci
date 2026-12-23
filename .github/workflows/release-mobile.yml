@@ -249,8 +249,19 @@ jobs:
           SDK_DIR="$(cygpath -m "$RUNNER_TEMP/pocket-sdk")"
           INST_MJS="$(cygpath -m "$RUNNER_TEMP/install_studio.mjs")"
           LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/guest-win.log")"
-          curl -fsSL https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS"
-          node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/pocket-sdk"
+            if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS" \
+              && node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1; then
+              break
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              echo "::error::Pocket win32-x64 SDK install failed after 4 attempts"
+              exit 1
+            fi
+            echo "Pocket SDK install attempt ${attempt} failed, retrying in $((attempt * 5))s..." >> "$LOG"
+            sleep $((attempt * 5))
+          done
           echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "Pocket win32-x64 SDK installed"
 
