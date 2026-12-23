@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "eb29e0324c76d9b5cd3d1b01dc181a0d4dc1d52c",
+  "source_sha": "d6623393fed8080c865c3a65fd9b917cbbffa8cc",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T17:07:58.000Z",
-  "triggered_at": "2026-12-24T01:07:58+08:00",
-  "note": "Wave 10+11 V113A-D & V114A-D (192 suites, all 5 CI blockers cleared, qa:100 100/100 zero islands, SHPK 165.58MiB, Demon Tower/Dao Trial/Bounty Song contrast) + Batch W13/W14 (166 assets, 0B PAK) @ eb29e032"
+  "updated_at": "2026-12-23T18:14:26.000Z",
+  "triggered_at": "2026-12-24T02:14:26+08:00",
+  "note": "Wave 12 V115A-D (196 suites, V98+pocket_e2e full-width OTA fix, qa:100 100/100 zero islands, SHPK 164.94MiB, neck/crown tenon + celadon AO, Gushe parallax, battle momentum) + Batch W15 (175 assets, 0B PAK) @ d6623393"
 }
