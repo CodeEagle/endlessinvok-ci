@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "645c1c70ce81602bdeb1a40c6652cca237fa22af",
+  "source_sha": "fb17305b9489aded5caa829ffa5fecf5bf3e5c71",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
   "updated_at": "2026-12-23T12:10:00.122Z",
-  "triggered_at": "2026-12-23T22:03:30+08:00",
-  "note": "Wave 8 V110A-D + P0 V111A-D (180 suites, 5-tab zero-error E2E, SHPK 167.06MiB, v92<=975 fixed) + Batch W10 Jiuying & Youming Lethe (130 assets, 0B PAK delta) @ 645c1c70 -> v1.2.0-b136"
+  "triggered_at": "2026-12-24T00:07:51+08:00",
+  "note": "Wave 9 V112A-D (184 suites, qa:100 100/100 zero islands, SHPK 166.67MiB, cross-stance harmony, Youming parallax + arena Song palette, altar smart pairing) + Batch W11/W12 (148 assets, 0B PAK delta) @ fb17305b -> v1.2.0-b136"
 }
