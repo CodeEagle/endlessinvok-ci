@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "d6623393fed8080c865c3a65fd9b917cbbffa8cc",
+  "source_sha": "eae0da9ff735063b124e2106fd52eba9ee3a7309",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T18:14:26.000Z",
-  "triggered_at": "2026-12-24T02:14:26+08:00",
-  "note": "Wave 12 V115A-D (196 suites, V98+pocket_e2e full-width OTA fix, qa:100 100/100 zero islands, SHPK 164.94MiB, neck/crown tenon + celadon AO, Gushe parallax, battle momentum) + Batch W15 (175 assets, 0B PAK) @ d6623393"
+  "updated_at": "2026-12-23T20:09:30.000Z",
+  "triggered_at": "2026-12-24T04:09:30+08:00",
+  "note": "Wave 13+14+15 V116A-V118D (206 suites, ALL 5 Cloud CI blockers cleared incl. zero JSX class interp + rig_wave10/14 + v101e + v114a, qa:100 100/100 zero islands, SHPK 163.71MiB, perf maxFrame 26.03ms) + Batch W16/W17/W18 (202 assets, 0B PAK) @ eae0da9f"
 }
