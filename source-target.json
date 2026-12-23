@@ -1,7 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
+  "source_sha": "8c3d67fe3cb3201d4826f21bee807382605f9d3a",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T12:10:00.122Z"
+  "updated_at": "2026-12-23T12:10:00.122Z",
+  "triggered_at": "2026-12-23T20:24:28+08:00",
+  "note": "Wave 7 V109A-D (Batch W7/W8 Hundun+Qilin SHPK -425KiB, tendon+collar mineral cohesion, Buzhou+Pelagic parallax & prefix sheet, home winding scroll & frontier hooks) + Batch W9 Fenghuang & Zhongshan art bank (121 assets) @ 8c3d67fe -> v1.2.0-b136"
 }
