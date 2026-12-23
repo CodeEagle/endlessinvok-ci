@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "fb17305b9489aded5caa829ffa5fecf5bf3e5c71",
+  "source_sha": "eb29e0324c76d9b5cd3d1b01dc181a0d4dc1d52c",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T12:10:00.122Z",
-  "triggered_at": "2026-12-24T00:07:51+08:00",
-  "note": "Wave 9 V112A-D (184 suites, qa:100 100/100 zero islands, SHPK 166.67MiB, cross-stance harmony, Youming parallax + arena Song palette, altar smart pairing) + Batch W11/W12 (148 assets, 0B PAK delta) @ fb17305b -> v1.2.0-b136"
+  "updated_at": "2026-12-23T17:07:58.000Z",
+  "triggered_at": "2026-12-24T01:07:58+08:00",
+  "note": "Wave 10+11 V113A-D & V114A-D (192 suites, all 5 CI blockers cleared, qa:100 100/100 zero islands, SHPK 165.58MiB, Demon Tower/Dao Trial/Bounty Song contrast) + Batch W13/W14 (166 assets, 0B PAK) @ eb29e032"
 }
