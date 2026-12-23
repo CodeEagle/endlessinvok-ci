@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "352b588c005567d60cc26b09721e56efb0ee7efa",
+  "source_sha": "645c1c70ce81602bdeb1a40c6652cca237fa22af",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
   "updated_at": "2026-12-23T12:10:00.122Z",
-  "triggered_at": "2026-12-23T20:30:04+08:00",
-  "note": "Wave 7 V109A-D + Batch W9 Fenghuang 6-part & Zhongshan Aurora sliced POT cutouts (121 assets, 0B PAK delta) @ 352b588c -> v1.2.0-b136"
+  "triggered_at": "2026-12-23T22:03:30+08:00",
+  "note": "Wave 8 V110A-D + P0 V111A-D (180 suites, 5-tab zero-error E2E, SHPK 167.06MiB, v92<=975 fixed) + Batch W10 Jiuying & Youming Lethe (130 assets, 0B PAK delta) @ 645c1c70 -> v1.2.0-b136"
 }
