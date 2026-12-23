@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "d29392910670b833b19381a7df9fe6e1645fb53e",
+  "source_sha": "afe1771589025ac5fecdf87dbb25516675cecb80",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T23:23:00.000Z",
-  "triggered_at": "2026-12-24T07:23:00+08:00",
-  "note": "Wave 18-20 V121A-V123D (226/226 ALL GREEN + qa:v56 100% GREEN + qa:100 100/100 zero islands + SHPK 160.37MiB) + Batch W21-W24 (256 qinglv assets, 0B PAK bloat) @ d2939291"
+  "updated_at": "2026-12-23T23:42:00.000Z",
+  "triggered_at": "2026-12-24T07:42:00+08:00",
+  "note": "Wave 21 V124A-V124D (230/230 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 159.72MiB [-665KiB] + tanggu parallax -129KB + Batch W25 265 assets) + release-mobile.yml python3-numpy/pil unblock @ afe17715"
 }
