@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "7c306846cd04c587c09f7deaf037f10bf8896af8",
+  "source_sha": "d29392910670b833b19381a7df9fe6e1645fb53e",
   "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
   "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T21:14:01.000Z",
-  "triggered_at": "2026-12-24T05:14:01+08:00",
-  "note": "Wave 16+17 V119A-V120D (214/214 ALL GREEN incl. pocket_e2e reverse prefix, v111a 0 invalid styles, v94d 845L, rig_wave9/10/14 all green, qa:100 100/100 zero islands, SHPK 162.49MiB) + Batch W19/W20 (220 assets, 0B PAK) @ 7c306846"
+  "updated_at": "2026-12-23T23:23:00.000Z",
+  "triggered_at": "2026-12-24T07:23:00+08:00",
+  "note": "Wave 18-20 V121A-V123D (226/226 ALL GREEN + qa:v56 100% GREEN + qa:100 100/100 zero islands + SHPK 160.37MiB) + Batch W21-W24 (256 qinglv assets, 0B PAK bloat) @ d2939291"
 }
