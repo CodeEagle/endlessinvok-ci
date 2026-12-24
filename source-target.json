@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "3b2203e6772b2ff307486f7aaf168644efaaeea0",
   "last_release_tag": "v1.2.0-b147",
-  "updated_at": "2026-12-24T08:05:24.344Z",
+  "updated_at": "2026-12-24T08:35:18.421Z",
   "triggered_at": "2026-12-24T04:49:39Z",
-  "note": "Perf Relay W1: 36-screen perf profiler & first-round switch/scroll/image jank root-cause fixes",
-  "source_sha": "bd16c70bae1939eaa04736030f49a123694a6be1"
+  "note": "V135A+V135B: Jiuwei nine-tail root fix + Song Qinglv UI polish & zero-tofu glyphs (fd4be272)",
+  "source_sha": "fd4be272f99d74e53f1a2eac49db7742c025509f"
 }
