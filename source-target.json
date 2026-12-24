@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "569e8dfb78738f73b5430ba8dc684daf1bc4038f",
+  "source_sha": "e7572cd2c22452d7715d45d7f3c5b447c0e61fec",
   "last_released_sha": "afe1771589025ac5fecdf87dbb25516675cecb80",
   "last_release_tag": "v1.2.0-b137",
-  "updated_at": "2026-12-24T00:06:00.000Z",
-  "triggered_at": "2026-12-24T08:06:00+08:00",
-  "note": "Wave 22 V125A-V125D (234/234 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 158.89MiB [-848KiB] + xuanpu parallax -130KB + gongbi seam feather + Batch W26 274 assets) @ 569e8dfb"
+  "updated_at": "2026-12-24T00:27:00.000Z",
+  "triggered_at": "2026-12-24T08:27:00+08:00",
+  "note": "Wave 23 V126A-V126D (238/238 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 158.19MiB [-720KiB] + zhaoyao parallax -120KB + jade AO + Batch W27 283 assets) @ e7572cd2"
 }
