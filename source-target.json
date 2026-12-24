@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "713ee239579194ea85c8e76c54e920535cbbba1b",
   "last_release_tag": "v1.2.0-b151",
-  "updated_at": "2026-12-24T12:40:31.034Z",
-  "triggered_at": "2026-12-24T04:49:39Z",
-  "note": "V135C final UI polish and zero-tofu + Perf Relay W4: 713ee239",
-  "source_sha": "713ee239579194ea85c8e76c54e920535cbbba1b"
+  "updated_at": "2026-12-24T12:51:00.000Z",
+  "triggered_at": "2026-12-24T12:51:00Z",
+  "note": "V135D fix bai-shou-yi-lan maxY=640 across 3 flutter tests + V135C + Perf Relay W4: 62e1b52c",
+  "source_sha": "62e1b52c855ff153acd82fa4d0f7b8c9c325e833"
 }
