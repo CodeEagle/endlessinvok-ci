@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "e7572cd2c22452d7715d45d7f3c5b447c0e61fec",
+  "source_sha": "9c0ff2770213863a1fd1ffcf1a94d709cc5a2e8a",
   "last_released_sha": "e7572cd2c22452d7715d45d7f3c5b447c0e61fec",
   "last_release_tag": "v1.2.0-b139",
-  "updated_at": "2026-12-24T00:47:24.409Z",
-  "triggered_at": "2026-12-24T08:27:00+08:00",
-  "note": "Wave 23 V126A-V126D (238/238 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 158.19MiB [-720KiB] + zhaoyao parallax -120KB + jade AO + Batch W27 283 assets) @ e7572cd2"
+  "updated_at": "2026-12-24T00:57:00.000Z",
+  "triggered_at": "2026-12-24T08:57:00+08:00",
+  "note": "Wave 24 V127A/B/D + P0 390x844 arena fold fix (241/241 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 157.42MiB [-787KiB] + langyuan parallax -125KB + Batch W28 292 assets) @ 9c0ff277"
 }
