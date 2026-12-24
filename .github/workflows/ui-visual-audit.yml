@@ -1,6 +1,12 @@
-name: EndlessInvok UI Screenshot & Readability Audit (Zero-Leak)
+name: EndlessInvok Full-App 36-Screen Visual Audit (Zero-Leak)
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "source-target.json"
+      - ".github/workflows/ui-visual-audit.yml"
   workflow_dispatch:
     inputs:
       source_ref:
@@ -26,7 +32,7 @@ env:
 
 jobs:
   compile-guest-win:
-    name: Build Guest QJBC/PAK for UI Screenshot Audit (Windows x64)
+    name: Build Guest QJBC/PAK for 36-Screen Visual Audit (Windows x64)
     runs-on: windows-2022
     timeout-minutes: 18
     defaults:
@@ -50,6 +56,7 @@ jobs:
         id: src
         env:
           ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_REF: ${{ inputs.source_ref }}
           INPUT_SHA: ${{ inputs.source_sha }}
         run: |
@@ -58,8 +65,13 @@ jobs:
             echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
             exit 1
           fi
-          TARGET_REF="${INPUT_REF:-main}"
-          TARGET_SHA="${INPUT_SHA:-}"
+          TARGET_REF="$INPUT_REF"
+          TARGET_SHA="$INPUT_SHA"
+          if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
+            TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
           WORK_ROOT="$(cygpath -m "$RUNNER_TEMP/work")"
           LOG_DIR="$(cygpath -m "$RUNNER_TEMP/ci-logs")"
           KEY_PATH="$(cygpath -m "$RUNNER_TEMP/id_ed25519")"
@@ -83,12 +95,17 @@ jobs:
             exit 1
           fi
           if [[ -n "$TARGET_SHA" ]]; then
-            git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1 || true
+            for attempt in 1 2 3; do
+              if git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+                break
+              fi
+              sleep 3
+            done
             git -C "$WORK_ROOT/EndlessInvok" -c core.autocrlf=false checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
           fi
           ACTUAL_SHA="$(git -C "$WORK_ROOT/EndlessInvok" rev-parse HEAD)"
           echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
-          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7}"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
 
       - name: Install Official Pocket Standalone SDK (win32-x64)
         timeout-minutes: 5
@@ -153,11 +170,11 @@ jobs:
           rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ui-audit-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
 
   capture-and-audit-ui:
-    name: Capture 11 Real 390x844@2x Flutter Screenshots & Pixel/Typography Readability Gate (Ubuntu)
+    name: Capture All 36 Real 390x844@2x Flutter Screenshots & Pixel/Typography Readability Audit (Ubuntu)
     needs:
       - compile-guest-win
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout Public CI Repo
         uses: actions/checkout@v5
@@ -224,8 +241,20 @@ jobs:
           printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
           chmod 600 "$RUNNER_TEMP/id_ed25519"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
-          git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
-            || git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
           git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
           git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
           git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
@@ -238,55 +267,66 @@ jobs:
           channel: "stable"
           cache: true
 
-      - name: Capture 11 Real 390x844@2x Flutter Screenshots
+      - name: Capture All 36 Real 390x844@2x Game Screenshots
         id: capture_shots
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 14
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ci-logs/ui-audit.log"
+          SHOTS_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/all-screens-shots"
+          mkdir -p "$SHOTS_OUT"
           node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
           node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
           cd flutter
           rm -f pubspec.lock
           flutter pub get >> "$LOG" 2>&1
           NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so"
-          POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
-          SHANHAI_REQUIRE_NATIVE_LIB=1 \
-          SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
-          flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
-          echo "11-screen Flutter screenshot capture: passed"
+          if [[ -f test/full_app_all_screens_visual_audit_test.dart ]]; then
+            POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+            SHANHAI_REQUIRE_NATIVE_LIB=1 \
+            SHANHAI_ALL_SCREENS_DIR="$SHOTS_OUT" \
+            SHANHAI_SIM_SHOTS_DIR="$SHOTS_OUT" \
+            flutter test --no-pub test/full_app_all_screens_visual_audit_test.dart >> "$LOG" 2>&1
+            echo "36-screen full-app Flutter screenshot capture: passed"
+          else
+            POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+            SHANHAI_REQUIRE_NATIVE_LIB=1 \
+            SHANHAI_SIM_SHOTS_DIR="$SHOTS_OUT" \
+            flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+            echo "Fallback 11-screen Flutter screenshot capture: passed"
+          fi
 
-      - name: Run Automated Pixel, Typography Contrast & Anatomy Readability Audit Gate
+      - name: Run Automated Pixel, Typography Contrast & Collision Audit Across All Captured Screens
         id: readability_audit
-        if: steps.capture_shots.outcome == 'success'
+        if: always() && steps.src.outputs.sha != ''
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 4
         working-directory: ${{ runner.temp }}/work/EndlessInvok
         run: |
           set -euo pipefail
           LOG="$RUNNER_TEMP/ci-logs/ui-audit.log"
-          python3 scripts/audit_ui_readability_gate.py \
-            --flutter-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
-            --out-dir "$RUNNER_TEMP/work/EndlessInvok/artifacts/visual-gate" >> "$LOG" 2>&1
-          echo "audit_ui_readability_gate: passed"
-
-      - name: Enforce Capture & Readability Audit Gate
-        if: always()
-        run: |
-          set -euo pipefail
-          if [[ "${{ steps.capture_shots.outcome }}" != "success" || "${{ steps.readability_audit.outcome }}" != "success" ]]; then
-            echo "::error::UI Visual Audit failed: capture_shots=${{ steps.capture_shots.outcome }}, readability_audit=${{ steps.readability_audit.outcome }}"
+          SHOTS_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/all-screens-shots"
+          GATE_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/visual-gate"
+          mkdir -p "$GATE_OUT"
+          if [[ -f scripts/audit_ui_readability_gate.py && -d "$SHOTS_OUT" ]]; then
+            python3 scripts/audit_ui_readability_gate.py \
+              --flutter-shots "$SHOTS_OUT" \
+              --out-dir "$GATE_OUT" >> "$LOG" 2>&1
+            echo "audit_ui_readability_gate: passed"
+          else
+            echo "::warning::Missing audit_ui_readability_gate.py or screenshots dir" | tee -a "$LOG"
             exit 1
           fi
 
-      - name: Push Audit Screenshots, Contact Sheet & Report to Private EndlessInvok Branch
+      - name: Always Push All 36 Screenshots, Paginated Contact Sheets & Report to Private EndlessInvok Branch
         if: always() && steps.src.outputs.sha != ''
         env:
-          JOB_STATUS: ${{ job.status }}
           SOURCE_SHA: ${{ steps.src.outputs.sha }}
           RUN_ID: ${{ github.run_id }}
+          CAPTURE_OUTCOME: ${{ steps.capture_shots.outcome }}
+          AUDIT_OUTCOME: ${{ steps.readability_audit.outcome }}
         run: |
           set -euo pipefail
           STAGE="$RUNNER_TEMP/sync-ui-audit"
@@ -297,19 +337,24 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-          printf '{"workflow":"ui-visual-audit.yml","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s","outcomes":{"captureShots":"%s","readabilityAudit":"%s"}}\n' \
-            "$JOB_STATUS" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-            "${{ steps.capture_shots.outcome }}" "${{ steps.readability_audit.outcome }}" > status.json
-          if [[ -f "$RUNNER_TEMP/ci-logs/ui-audit.log" ]]; then
-            tail -n 450 "$RUNNER_TEMP/ci-logs/ui-audit.log" > ui-audit.log
+          OVERALL="success"
+          if [[ "$CAPTURE_OUTCOME" != "success" || "$AUDIT_OUTCOME" != "success" ]]; then
+            OVERALL="failure"
           fi
-          for dir in flutter-host-shots visual-gate; do
+          SHOT_COUNT="$(find "$RUNNER_TEMP/work/EndlessInvok/artifacts/all-screens-shots" -maxdepth 1 -name '*.png' 2>/dev/null | wc -l | tr -d ' ')"
+          printf '{"workflow":"ui-visual-audit.yml","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s","screenshotCount":%s,"outcomes":{"captureShots":"%s","readabilityAudit":"%s"}}\n' \
+            "$OVERALL" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+            "${SHOT_COUNT:-0}" "$CAPTURE_OUTCOME" "$AUDIT_OUTCOME" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/ui-audit.log" ]]; then
+            tail -n 500 "$RUNNER_TEMP/ci-logs/ui-audit.log" > ui-audit.log
+          fi
+          for dir in all-screens-shots visual-gate; do
             if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" ]]; then
               cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" "$STAGE/artifacts/$dir"
             fi
           done
           git add -A
-          git commit -q -m "ci(ui-audit): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
+          git commit -q -m "ci(ui-audit): ${SOURCE_SHA:0:7} (${SHOT_COUNT:-0} screens, ${OVERALL})"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
           for attempt in 1 2 3; do
             if git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-ui-audit-status >/dev/null 2>&1 \
@@ -318,7 +363,16 @@ jobs:
             fi
             sleep 3
           done
-          echo "Synced ui-visual-audit artifacts to CodeEagle/EndlessInvok@ci-ui-audit-status"
+          echo "Synced ${SHOT_COUNT:-0} screenshots + audit sheets to CodeEagle/EndlessInvok@ci-ui-audit-status"
+
+      - name: Enforce Capture & Readability Audit Gate
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.capture_shots.outcome }}" != "success" || "${{ steps.readability_audit.outcome }}" != "success" ]]; then
+            echo "::error::UI Visual Audit failed: capture_shots=${{ steps.capture_shots.outcome }}, readability_audit=${{ steps.readability_audit.outcome }}"
+            exit 1
+          fi
 
       - name: Cleanup Private Workspace & Keys
         if: always()
