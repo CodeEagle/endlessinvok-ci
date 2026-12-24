@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "source_sha": "afe1771589025ac5fecdf87dbb25516675cecb80",
+  "source_sha": "569e8dfb78738f73b5430ba8dc684daf1bc4038f",
   "last_released_sha": "afe1771589025ac5fecdf87dbb25516675cecb80",
   "last_release_tag": "v1.2.0-b137",
-  "updated_at": "2026-12-24T00:04:57.321Z",
-  "triggered_at": "2026-12-24T07:42:00+08:00",
-  "note": "Wave 21 V124A-V124D (230/230 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 159.72MiB [-665KiB] + tanggu parallax -129KB + Batch W25 265 assets) + release-mobile.yml python3-numpy/pil unblock @ afe17715"
+  "updated_at": "2026-12-24T00:06:00.000Z",
+  "triggered_at": "2026-12-24T08:06:00+08:00",
+  "note": "Wave 22 V125A-V125D (234/234 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 158.89MiB [-848KiB] + xuanpu parallax -130KB + gongbi seam feather + Batch W26 274 assets) @ 569e8dfb"
 }
