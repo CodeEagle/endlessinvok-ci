@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "35b87211d6e65dd4c87849739f59eb820f098eed",
   "last_release_tag": "v1.2.0-b143",
-  "updated_at": "2026-12-24T03:14:52.652Z",
-  "triggered_at": "2026-12-24T09:18:30+08:00",
-  "note": "Wave 25 V128A-V128D (245/245 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 156.61MiB [-836KiB] + qingyao parallax -141KB + sumi/bond rework + nurture cue + 390x844 fold guard + W29 301 assets + serialize v119d bench) @ 1c86f364",
-  "source_sha": "35b87211d6e65dd4c87849739f59eb820f098eed"
+  "updated_at": "2026-12-24T04:12:00.000Z",
+  "triggered_at": "2026-12-24T12:12:00+08:00",
+  "note": "Wave 29 V132C+V133A-D (264/264 ALL GREEN + qa:v56 100% + qa:100 100/100 + 36-screen visual audit nav/occlusion/font + cold-mount enemy rig flush & HUD pills + seamless horizon & WCAG contrast + Song Xuan nurture best-care card) @ 5ff95f11",
+  "source_sha": "5ff95f110db3c59c4888cb83282e13323f16cbf4"
 }
