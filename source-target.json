@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "35b87211d6e65dd4c87849739f59eb820f098eed",
-  "last_release_tag": "v1.2.0-b143",
-  "updated_at": "2026-12-24T04:28:00.000Z",
+  "last_released_sha": "5ff95f110db3c59c4888cb83282e13323f16cbf4",
+  "last_release_tag": "v1.2.0-b144",
+  "updated_at": "2026-12-24T04:40:45.006Z",
   "triggered_at": "2026-12-24T12:28:00+08:00",
   "note": "Wave 29 V132C+V133A-D round 2 (s02 locked slot contrast + s16 open-drawer nav guard, 264/264 green) @ 0eb5d5dc",
   "source_sha": "0eb5d5dc02c17e3ad9182256f5a8a921f198d966"
