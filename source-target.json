@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "bd16c70bae1939eaa04736030f49a123694a6be1",
-  "last_release_tag": "v1.2.0-b148",
-  "updated_at": "2026-12-24T08:36:39.774Z",
+  "last_released_sha": "fd4be272f99d74e53f1a2eac49db7742c025509f",
+  "last_release_tag": "v1.2.0-b149",
+  "updated_at": "2026-12-24T08:58:55.894Z",
   "triggered_at": "2026-12-24T04:49:39Z",
   "note": "V135A+V135B: Jiuwei nine-tail root fix + Song Qinglv UI polish & zero-tofu glyphs (fd4be272)",
   "source_sha": "fd4be272f99d74e53f1a2eac49db7742c025509f"
