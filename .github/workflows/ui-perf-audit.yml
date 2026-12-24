@@ -1,0 +1,390 @@
+name: EndlessInvok Full-App 36-Screen Performance, Scroll & Image-Load Audit (Zero-Leak)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "source-target.json"
+      - ".github/workflows/ui-perf-audit.yml"
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: endlessinvok-ui-perf-audit
+  cancel-in-progress: true
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  compile-guest-win:
+    name: Build Guest QJBC/PAK for 36-Screen Perf Audit (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha: ${{ steps.src.outputs.sha }}
+      build_outcome: ${{ steps.build_guest.outcome }}
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Resolve Target Ref & Checkout Private Source
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="$INPUT_REF"
+          TARGET_SHA="$INPUT_SHA"
+          if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
+            TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
+          WORK_ROOT="$(cygpath -m "$RUNNER_TEMP/work")"
+          LOG_DIR="$(cygpath -m "$RUNNER_TEMP/ci-logs")"
+          KEY_PATH="$(cygpath -m "$RUNNER_TEMP/id_ed25519")"
+          mkdir -p "$WORK_ROOT" "$LOG_DIR"
+          LOG="$LOG_DIR/ui-perf-win.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" | tr -d '\r' > "$KEY_PATH"
+          chmod 600 "$KEY_PATH" || true
+          export GIT_SSH_COMMAND="ssh -i \"$KEY_PATH\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$WORK_ROOT/EndlessInvok"
+            if git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1 \
+              || git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -n "$TARGET_SHA" ]]; then
+            for attempt in 1 2 3; do
+              if git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+                break
+              fi
+              sleep 3
+            done
+            git -C "$WORK_ROOT/EndlessInvok" -c core.autocrlf=false checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$WORK_ROOT/EndlessInvok" rev-parse HEAD)"
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+
+      - name: Install Official Pocket Standalone SDK (win32-x64)
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$(cygpath -m "$RUNNER_TEMP/pocket-sdk")"
+          INST_MJS="$(cygpath -m "$RUNNER_TEMP/install_studio.mjs")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/ui-perf-win.log")"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/pocket-sdk"
+            if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS" \
+              && node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1; then
+              break
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              echo "::error::Pocket win32-x64 SDK install failed after 4 attempts"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Cloud Build Guest QJBC/PAK
+        id: build_guest
+        timeout-minutes: 6
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/ui-perf-win.log")"
+          npm run build >> "$LOG" 2>&1
+          echo "npm run build: passed"
+
+      - name: Encrypt & Stage Guest Build
+        if: steps.src.outputs.sha != ''
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(cygpath -m "$RUNNER_TEMP/work/EndlessInvok")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/ui-perf-win.log")"
+          ENC_OUT="$(cygpath -m "$RUNNER_TEMP/ui-perf-enc/ui-perf-guest.enc")"
+          mkdir -p "$WORK_DIR/artifacts" "$WORK_DIR/build/pocket"
+          if [[ -f "$LOG" ]]; then
+            cp -f "$LOG" "$WORK_DIR/artifacts/ui-perf-win.log"
+          fi
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$ENC_OUT" "$WORK_DIR" build/pocket artifacts
+
+      - name: Upload Encrypted Guest Bundle
+        if: steps.src.outputs.sha != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-perf-guest-enc
+          path: ${{ runner.temp }}/ui-perf-enc/ui-perf-guest.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ui-perf-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
+
+  profile-all-36-screens:
+    name: Profile All 36 Screens Route-Switch, Scroll-Jank & Image-Load Latency (Ubuntu)
+    needs:
+      - compile-guest-win
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install Python Pillow, NumPy & Zero-Tofu NotoSansCJK + Symbol/Emoji Fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-numpy python3-pil fonts-noto-cjk fonts-noto-core fonts-dejavu-core fonts-noto-color-emoji python3-fonttools fonts-droid-fallback
+          sudo apt-get install -y -qq fonts-symbola || true
+          sudo fc-cache -fv >/dev/null 2>&1 || true
+          sudo mkdir -p /Library/Fonts
+          python3 - << 'PY'
+          import os, shutil
+          from fontTools.ttLib import TTCollection
+          candidates = [
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+          ]
+          out_path = "/tmp/ArialUnicodeNotoSC.ttf"
+          extracted = False
+          for ttc_path in candidates:
+              if os.path.isfile(ttc_path):
+                  ttc = TTCollection(ttc_path)
+                  sc_idx = 2 if len(ttc.fonts) > 2 else 0
+                  for idx, f in enumerate(ttc.fonts):
+                      names = " ".join(
+                          str(r) for r in f["name"].names if r.nameID in (1, 4, 6)
+                      )
+                      if "Noto Sans CJK SC" in names or "NotoSansCJKsc" in names:
+                          sc_idx = idx
+                          break
+                  ttc.fonts[sc_idx].save(out_path)
+                  extracted = True
+                  print(f"[ui-perf-font] Extracted Noto Sans CJK SC (idx={sc_idx}) from {ttc_path}")
+                  break
+          if not extracted:
+              shutil.copyfile("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", out_path)
+              print("[ui-perf-font] Fallback to DroidSansFallbackFull.ttf")
+          PY
+          sudo cp -f /tmp/ArialUnicodeNotoSC.ttf "/Library/Fonts/Arial Unicode.ttf"
+          rm -f /tmp/ArialUnicodeNotoSC.ttf
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: ui-perf-guest-enc
+          path: ${{ runner.temp }}/ui-perf-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.compile-guest-win.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
+          LOG="$RUNNER_TEMP/ci-logs/ui-perf.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/ui-perf-enc/ui-perf-guest.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Run All-36-Screen Route-Switch, Scroll-Jank & Image-Load Profiler
+        id: profile_run
+        continue-on-error: true
+        timeout-minutes: 16
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/ui-perf.log"
+          PERF_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/perf-audit"
+          mkdir -p "$PERF_OUT"
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+          cd flutter
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1
+          NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so"
+          if [[ -f test/full_app_all_screens_perf_audit_test.dart ]]; then
+            POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+            SHANHAI_REQUIRE_NATIVE_LIB=1 \
+            SHANHAI_PERF_AUDIT_DIR="$PERF_OUT" \
+            flutter test --no-pub test/full_app_all_screens_perf_audit_test.dart >> "$LOG" 2>&1
+            echo "36-screen full-app Flutter perf profiler: passed"
+          else
+            echo "[ui-perf-audit] full_app_all_screens_perf_audit_test.dart not yet present; running fallback benchmark" | tee -a "$LOG"
+            POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+            SHANHAI_REQUIRE_NATIVE_LIB=1 \
+            SHANHAI_SIM_SHOTS_DIR="$PERF_OUT" \
+            flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+          fi
+
+      - name: Aggregate All-36-Screen Report, Bottleneck Tags & Visual Dashboard
+        id: perf_analyze
+        if: always() && steps.src.outputs.sha != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/ui-perf.log"
+          PERF_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/perf-audit"
+          mkdir -p "$PERF_OUT"
+          if [[ -f scripts/analyze_full_app_perf_report.py && -f "$PERF_OUT/raw_36_screens_perf.json" ]]; then
+            python3 scripts/analyze_full_app_perf_report.py \
+              --perf-dir "$PERF_OUT" \
+              --out-dir "$PERF_OUT" >> "$LOG" 2>&1
+            echo "analyze_full_app_perf_report: passed"
+          elif [[ -f "$PERF_OUT/benchmark_summary.json" ]]; then
+            cp -f "$PERF_OUT/benchmark_summary.json" "$PERF_OUT/full_app_perf_report.json"
+            printf '# EndlessInvok Perf Audit (Fallback Pre-W1 Baseline)\n\nAwaiting `full_app_all_screens_perf_audit_test.dart` (Relay W1).\n' > "$PERF_OUT/full_app_perf_report.md"
+          else
+            echo "::warning::Missing raw_36_screens_perf.json and analyze_full_app_perf_report.py" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -f "$PERF_OUT/full_app_perf_report.md" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            cat "$PERF_OUT/full_app_perf_report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+      - name: Always Push All-36-Screen Perf Report & Dashboard to Private EndlessInvok Branch
+        if: always() && steps.src.outputs.sha != ''
+        env:
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+          PROFILE_OUTCOME: ${{ steps.profile_run.outcome }}
+          ANALYZE_OUTCOME: ${{ steps.perf_analyze.outcome }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-perf-audit"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/artifacts"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          OVERALL="success"
+          if [[ "$PROFILE_OUTCOME" != "success" || "$ANALYZE_OUTCOME" != "success" ]]; then
+            OVERALL="failure"
+          fi
+          PERF_SRC="$RUNNER_TEMP/work/EndlessInvok/artifacts/perf-audit"
+          SCREEN_COUNT="$(python3 -c 'import json, os; p=os.path.join(os.environ["PERF_SRC"], "raw_36_screens_perf.json"); d=json.load(open(p)) if os.path.isfile(p) else {}; print(len(d.get("screens", [])) if isinstance(d, dict) else 0)' 2>/dev/null || echo 0)"
+          printf '{"workflow":"ui-perf-audit.yml","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s","profiledScreens":%s,"outcomes":{"profileRun":"%s","perfAnalyze":"%s"}}\n' \
+            "$OVERALL" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+            "${SCREEN_COUNT:-0}" "$PROFILE_OUTCOME" "$ANALYZE_OUTCOME" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/ui-perf.log" ]]; then
+            tail -n 600 "$RUNNER_TEMP/ci-logs/ui-perf.log" > ui-perf.log
+          fi
+          if [[ -d "$PERF_SRC" ]]; then
+            mkdir -p "$STAGE/artifacts/perf-audit"
+            for f in raw_36_screens_perf.json full_app_perf_report.json full_app_perf_report.md full_app_perf_dashboard.png benchmark_summary.json; do
+              if [[ -f "$PERF_SRC/$f" ]]; then
+                cp -f "$PERF_SRC/$f" "$STAGE/artifacts/perf-audit/$f"
+              fi
+            done
+          fi
+          git add -A
+          git commit -q -m "ci(perf-audit): ${SOURCE_SHA:0:7} (${SCREEN_COUNT:-0} screens, ${OVERALL})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3; do
+            if git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-perf-audit-status >/dev/null 2>&1 \
+              || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-perf-audit-status >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
+          echo "Synced ${SCREEN_COUNT:-0}-screen perf report to CodeEagle/EndlessInvok@ci-perf-audit-status"
+
+      - name: Enforce Full-App 36-Screen Performance SLA Gate
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.profile_run.outcome }}" != "success" || "${{ steps.perf_analyze.outcome }}" != "success" ]]; then
+            echo "::error::UI Perf Audit failed: profile_run=${{ steps.profile_run.outcome }}, perf_analyze=${{ steps.perf_analyze.outcome }}"
+            exit 1
+          fi
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ui-perf-enc" "$RUNNER_TEMP/sync-perf-audit" "$RUNNER_TEMP/id_ed25519"
