@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
   "source_sha": "1c86f36479573b3ca364b9ae8ccdd628f32ee3d2",
-  "last_released_sha": "e7572cd2c22452d7715d45d7f3c5b447c0e61fec",
-  "last_release_tag": "v1.2.0-b139",
-  "updated_at": "2026-12-24T01:18:30.000Z",
+  "last_released_sha": "9c0ff2770213863a1fd1ffcf1a94d709cc5a2e8a",
+  "last_release_tag": "v1.2.0-b140",
+  "updated_at": "2026-12-24T01:20:36.648Z",
   "triggered_at": "2026-12-24T09:18:30+08:00",
   "note": "Wave 25 V128A-V128D (245/245 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 156.61MiB [-836KiB] + qingyao parallax -141KB + sumi/bond rework + nurture cue + 390x844 fold guard + W29 301 assets + serialize v119d bench) @ 1c86f364"
 }
