@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "5ff95f110db3c59c4888cb83282e13323f16cbf4",
-  "last_release_tag": "v1.2.0-b144",
-  "updated_at": "2026-12-24T04:40:45.006Z",
+  "last_released_sha": "0eb5d5dc02c17e3ad9182256f5a8a921f198d966",
+  "last_release_tag": "v1.2.0-b145",
+  "updated_at": "2026-12-24T05:03:58.043Z",
   "triggered_at": "2026-12-24T04:49:39Z",
   "note": "Wave 29 r4: fix final 1/36 collision (s22 header vs close button) for 36/36 all green",
   "source_sha": "c62f0e8c078d5991cdf5a003e328859bf3a028f9"
