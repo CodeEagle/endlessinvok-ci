@@ -532,12 +532,41 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install Headless CJK Font
+      - name: Install Python Pillow, NumPy & Headless CJK+ASCII Font (Zero-Tofu NotoSansCJK)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-droid-fallback
+          sudo apt-get install -y -qq python3-numpy python3-pil fonts-noto-cjk python3-fonttools fonts-droid-fallback
           sudo mkdir -p /Library/Fonts
-          sudo cp -f /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf "/Library/Fonts/Arial Unicode.ttf"
+          python3 - << 'PY'
+          import os, shutil
+          from fontTools.ttLib import TTCollection
+          candidates = [
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+          ]
+          out_path = "/tmp/ArialUnicodeNotoSC.ttf"
+          extracted = False
+          for ttc_path in candidates:
+              if os.path.isfile(ttc_path):
+                  ttc = TTCollection(ttc_path)
+                  sc_idx = 2 if len(ttc.fonts) > 2 else 0
+                  for idx, f in enumerate(ttc.fonts):
+                      names = " ".join(
+                          str(r) for r in f["name"].names if r.nameID in (1, 4, 6)
+                      )
+                      if "Noto Sans CJK SC" in names or "NotoSansCJKsc" in names:
+                          sc_idx = idx
+                          break
+                  ttc.fonts[sc_idx].save(out_path)
+                  extracted = True
+                  print(f"[release-font] Extracted Noto Sans CJK SC (idx={sc_idx}) from {ttc_path}")
+                  break
+          if not extracted:
+              shutil.copyfile("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", out_path)
+              print("[release-font] Fallback to DroidSansFallbackFull.ttf")
+          PY
+          sudo cp -f /tmp/ArialUnicodeNotoSC.ttf "/Library/Fonts/Arial Unicode.ttf"
+          rm -f /tmp/ArialUnicodeNotoSC.ttf
 
       - name: Setup Flutter Stable
         uses: subosito/flutter-action@v2
@@ -619,6 +648,12 @@ jobs:
             SHANHAI_REQUIRE_NATIVE_LIB=1 \
             SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
             flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+            cd ..
+            if [[ -f scripts/audit_ui_readability_gate.py ]]; then
+              python3 scripts/audit_ui_readability_gate.py \
+                --flutter-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+                --out-dir "$RUNNER_TEMP/work/EndlessInvok/artifacts/visual-gate" >> "$LOG" 2>&1
+            fi
           ) || SIM_RC=$?
 
           echo "Async simulator review finished: flutter_sim_rc=$SIM_RC"

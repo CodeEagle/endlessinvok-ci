@@ -1,0 +1,326 @@
+name: EndlessInvok UI Screenshot & Readability Audit (Zero-Leak)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: endlessinvok-ui-visual-audit
+  cancel-in-progress: true
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  compile-guest-win:
+    name: Build Guest QJBC/PAK for UI Screenshot Audit (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha: ${{ steps.src.outputs.sha }}
+      build_outcome: ${{ steps.build_guest.outcome }}
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Resolve Target Ref & Checkout Private Source
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="${INPUT_REF:-main}"
+          TARGET_SHA="${INPUT_SHA:-}"
+          WORK_ROOT="$(cygpath -m "$RUNNER_TEMP/work")"
+          LOG_DIR="$(cygpath -m "$RUNNER_TEMP/ci-logs")"
+          KEY_PATH="$(cygpath -m "$RUNNER_TEMP/id_ed25519")"
+          mkdir -p "$WORK_ROOT" "$LOG_DIR"
+          LOG="$LOG_DIR/ui-audit-win.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" | tr -d '\r' > "$KEY_PATH"
+          chmod 600 "$KEY_PATH" || true
+          export GIT_SSH_COMMAND="ssh -i \"$KEY_PATH\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$WORK_ROOT/EndlessInvok"
+            if git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1 \
+              || git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -n "$TARGET_SHA" ]]; then
+            git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1 || true
+            git -C "$WORK_ROOT/EndlessInvok" -c core.autocrlf=false checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$WORK_ROOT/EndlessInvok" rev-parse HEAD)"
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7}"
+
+      - name: Install Official Pocket Standalone SDK (win32-x64)
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$(cygpath -m "$RUNNER_TEMP/pocket-sdk")"
+          INST_MJS="$(cygpath -m "$RUNNER_TEMP/install_studio.mjs")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/ui-audit-win.log")"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/pocket-sdk"
+            if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS" \
+              && node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1; then
+              break
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              echo "::error::Pocket win32-x64 SDK install failed after 4 attempts"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Cloud Build Guest QJBC/PAK
+        id: build_guest
+        timeout-minutes: 6
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/ui-audit-win.log")"
+          npm run build >> "$LOG" 2>&1
+          echo "npm run build: passed"
+
+      - name: Encrypt & Stage Guest Build
+        if: steps.src.outputs.sha != ''
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(cygpath -m "$RUNNER_TEMP/work/EndlessInvok")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/ui-audit-win.log")"
+          ENC_OUT="$(cygpath -m "$RUNNER_TEMP/ui-audit-enc/ui-audit-guest.enc")"
+          mkdir -p "$WORK_DIR/artifacts" "$WORK_DIR/build/pocket"
+          if [[ -f "$LOG" ]]; then
+            cp -f "$LOG" "$WORK_DIR/artifacts/ui-audit-win.log"
+          fi
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$ENC_OUT" "$WORK_DIR" build/pocket artifacts
+
+      - name: Upload Encrypted Guest Bundle
+        if: steps.src.outputs.sha != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-audit-guest-enc
+          path: ${{ runner.temp }}/ui-audit-enc/ui-audit-guest.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ui-audit-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
+
+  capture-and-audit-ui:
+    name: Capture 11 Real 390x844@2x Flutter Screenshots & Pixel/Typography Readability Gate (Ubuntu)
+    needs:
+      - compile-guest-win
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install Python Pillow, NumPy & Zero-Tofu NotoSansCJK Font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-numpy python3-pil fonts-noto-cjk python3-fonttools fonts-droid-fallback
+          sudo mkdir -p /Library/Fonts
+          python3 - << 'PY'
+          import os, shutil
+          from fontTools.ttLib import TTCollection
+          candidates = [
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+          ]
+          out_path = "/tmp/ArialUnicodeNotoSC.ttf"
+          extracted = False
+          for ttc_path in candidates:
+              if os.path.isfile(ttc_path):
+                  ttc = TTCollection(ttc_path)
+                  sc_idx = 2 if len(ttc.fonts) > 2 else 0
+                  for idx, f in enumerate(ttc.fonts):
+                      names = " ".join(
+                          str(r) for r in f["name"].names if r.nameID in (1, 4, 6)
+                      )
+                      if "Noto Sans CJK SC" in names or "NotoSansCJKsc" in names:
+                          sc_idx = idx
+                          break
+                  ttc.fonts[sc_idx].save(out_path)
+                  extracted = True
+                  print(f"[ui-audit-font] Extracted Noto Sans CJK SC (idx={sc_idx}) from {ttc_path}")
+                  break
+          if not extracted:
+              shutil.copyfile("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", out_path)
+              print("[ui-audit-font] Fallback to DroidSansFallbackFull.ttf")
+          PY
+          sudo cp -f /tmp/ArialUnicodeNotoSC.ttf "/Library/Fonts/Arial Unicode.ttf"
+          rm -f /tmp/ArialUnicodeNotoSC.ttf
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: ui-audit-guest-enc
+          path: ${{ runner.temp }}/ui-audit-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.compile-guest-win.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs"
+          LOG="$RUNNER_TEMP/ci-logs/ui-audit.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          git clone --depth=1 --branch main ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+            || git clone --depth=1 --branch main git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/ui-audit-enc/ui-audit-guest.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Capture 11 Real 390x844@2x Flutter Screenshots
+        id: capture_shots
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/ui-audit.log"
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+          cd flutter
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1
+          NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so"
+          POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+          SHANHAI_REQUIRE_NATIVE_LIB=1 \
+          SHANHAI_SIM_SHOTS_DIR="$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+          flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1
+          echo "11-screen Flutter screenshot capture: passed"
+
+      - name: Run Automated Pixel, Typography Contrast & Anatomy Readability Audit Gate
+        id: readability_audit
+        if: steps.capture_shots.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/ui-audit.log"
+          python3 scripts/audit_ui_readability_gate.py \
+            --flutter-shots "$RUNNER_TEMP/work/EndlessInvok/artifacts/flutter-host-shots" \
+            --out-dir "$RUNNER_TEMP/work/EndlessInvok/artifacts/visual-gate" >> "$LOG" 2>&1
+          echo "audit_ui_readability_gate: passed"
+
+      - name: Enforce Capture & Readability Audit Gate
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.capture_shots.outcome }}" != "success" || "${{ steps.readability_audit.outcome }}" != "success" ]]; then
+            echo "::error::UI Visual Audit failed: capture_shots=${{ steps.capture_shots.outcome }}, readability_audit=${{ steps.readability_audit.outcome }}"
+            exit 1
+          fi
+
+      - name: Push Audit Screenshots, Contact Sheet & Report to Private EndlessInvok Branch
+        if: always() && steps.src.outputs.sha != ''
+        env:
+          JOB_STATUS: ${{ job.status }}
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-ui-audit"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/artifacts"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"workflow":"ui-visual-audit.yml","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s","outcomes":{"captureShots":"%s","readabilityAudit":"%s"}}\n' \
+            "$JOB_STATUS" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+            "${{ steps.capture_shots.outcome }}" "${{ steps.readability_audit.outcome }}" > status.json
+          if [[ -f "$RUNNER_TEMP/ci-logs/ui-audit.log" ]]; then
+            tail -n 450 "$RUNNER_TEMP/ci-logs/ui-audit.log" > ui-audit.log
+          fi
+          for dir in flutter-host-shots visual-gate; do
+            if [[ -d "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" ]]; then
+              cp -R "$RUNNER_TEMP/work/EndlessInvok/artifacts/$dir" "$STAGE/artifacts/$dir"
+            fi
+          done
+          git add -A
+          git commit -q -m "ci(ui-audit): ${SOURCE_SHA:0:7} (${JOB_STATUS})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3; do
+            if git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-ui-audit-status >/dev/null 2>&1 \
+              || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-ui-audit-status >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
+          echo "Synced ui-visual-audit artifacts to CodeEagle/EndlessInvok@ci-ui-audit-status"
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/ui-audit-enc" "$RUNNER_TEMP/sync-ui-audit" "$RUNNER_TEMP/id_ed25519"
