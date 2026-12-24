@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "c62f0e8c078d5991cdf5a003e328859bf3a028f9",
-  "last_release_tag": "v1.2.0-b146",
-  "updated_at": "2026-12-24T06:55:42.033Z",
+  "last_released_sha": "3b2203e6772b2ff307486f7aaf168644efaaeea0",
+  "last_release_tag": "v1.2.0-b147",
+  "updated_at": "2026-12-24T07:18:52.062Z",
   "triggered_at": "2026-12-24T04:49:39Z",
   "note": "Perf Relay W1: 36-screen perf profiler & first-round switch/scroll/image jank root-cause fixes",
   "source_sha": "3b2203e6772b2ff307486f7aaf168644efaaeea0"
