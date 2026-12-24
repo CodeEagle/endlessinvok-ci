@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
   "source_sha": "afe1771589025ac5fecdf87dbb25516675cecb80",
-  "last_released_sha": "cd3c9f8bdd7a5b4af2a17809b7b1b20febe656a7",
-  "last_release_tag": "v1.2.0-b136",
-  "updated_at": "2026-12-23T23:42:00.000Z",
+  "last_released_sha": "afe1771589025ac5fecdf87dbb25516675cecb80",
+  "last_release_tag": "v1.2.0-b137",
+  "updated_at": "2026-12-24T00:04:57.321Z",
   "triggered_at": "2026-12-24T07:42:00+08:00",
   "note": "Wave 21 V124A-V124D (230/230 ALL GREEN + qa:v56 100% + qa:100 100/100 + SHPK 159.72MiB [-665KiB] + tanggu parallax -129KB + Batch W25 265 assets) + release-mobile.yml python3-numpy/pil unblock @ afe17715"
 }
