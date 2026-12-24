@@ -3,7 +3,7 @@
   "last_released_sha": "5ff95f110db3c59c4888cb83282e13323f16cbf4",
   "last_release_tag": "v1.2.0-b144",
   "updated_at": "2026-12-24T04:40:45.006Z",
-  "triggered_at": "2026-12-24T04:40:59Z",
-  "note": "Wave 29 r3: fix final 4 screens (s21/s22/s23/s31) contrast & collisions for 36/36 green",
-  "source_sha": "551b4e5f7d392b2563092f9f6095df7b661ca904"
+  "triggered_at": "2026-12-24T04:49:39Z",
+  "note": "Wave 29 r4: fix final 1/36 collision (s22 header vs close button) for 36/36 all green",
+  "source_sha": "c62f0e8c078d5991cdf5a003e328859bf3a028f9"
 }
