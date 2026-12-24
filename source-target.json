@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "fd4be272f99d74e53f1a2eac49db7742c025509f",
-  "last_release_tag": "v1.2.0-b149",
-  "updated_at": "2026-12-24T11:15:54.326Z",
+  "last_released_sha": "899245156ec7d92779c137d3e481531f6b2cf0d1",
+  "last_release_tag": "v1.2.0-b150",
+  "updated_at": "2026-12-24T11:38:38.794Z",
   "triggered_at": "2026-12-24T04:49:39Z",
   "note": "Perf Relay W3 (merged V135A+V135B): zero all-tier mid-scroll uploads, freeze idle arena rigs, cut s03/s26/s30-s33 jank (89924515)",
   "source_sha": "899245156ec7d92779c137d3e481531f6b2cf0d1"
