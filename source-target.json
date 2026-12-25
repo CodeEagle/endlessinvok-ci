@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "dd8ad9fd0847e28001a5ec783d6433eb56725ff3",
   "last_release_tag": "v1.2.0-b168",
-  "updated_at": "2026-12-25T08:20:45.306Z",
+  "updated_at": "2026-12-25T08:32:59.558Z",
   "triggered_at": "2026-12-25T08:20:45.307Z",
   "note": "main 39bf0c35: Wave-2 s26/s28/s29 seal contrast, nurture E2E/UX, s01 frame-0 portraits, 45 ground contour blends, s15/s18 scroll-bake zero",
-  "source_sha": "39bf0c35b3ddd14598b14850829f16a79eaa4e5b"
+  "source_sha": "56a78ae644c6162b683758b331da86648222a298"
 }
