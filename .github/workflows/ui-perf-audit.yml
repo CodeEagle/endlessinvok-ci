@@ -347,7 +347,7 @@ jobs:
           if [[ "$PROFILE_OUTCOME" != "success" || "$ANALYZE_OUTCOME" != "success" ]]; then
             OVERALL="failure"
           fi
-          PERF_SRC="$RUNNER_TEMP/work/EndlessInvok/artifacts/perf-audit"
+          export PERF_SRC="$RUNNER_TEMP/work/EndlessInvok/artifacts/perf-audit"
           SCREEN_COUNT="$(python3 -c 'import json, os; p=os.path.join(os.environ["PERF_SRC"], "raw_36_screens_perf.json"); d=json.load(open(p)) if os.path.isfile(p) else {}; print(len(d.get("screens", [])) if isinstance(d, dict) else 0)' 2>/dev/null || echo 0)"
           printf '{"workflow":"ui-perf-audit.yml","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s","profiledScreens":%s,"outcomes":{"profileRun":"%s","perfAnalyze":"%s"}}\n' \
             "$OVERALL" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
