@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "5170a7d2ab6267eb4cbbfb61bf2132569d0cfd35",
   "last_release_tag": "v1.2.0-b176",
-  "updated_at": "2026-12-25T15:23:41.002Z",
-  "triggered_at": "2026-12-25T15:00:25.000Z",
-  "note": "main 5170a7d2: fix Bug A/B/C (s16/s21 scroll-cooldown labels, v122b text style key, 01_workshop HUD gold filigree) + AGY-W8A/B/C",
-  "source_sha": "5170a7d2ab6267eb4cbbfb61bf2132569d0cfd35"
+  "updated_at": "2026-12-25T15:25:28.000Z",
+  "triggered_at": "2026-12-25T15:25:28.000Z",
+  "note": "main 21d138f8: fix s20 HUD & smart-panel scroll-cooldown locks + AGY-W9A (s07-s12) & AGY-W9B (s31/s35)",
+  "source_sha": "21d138f83f24d067dbde54a2297260954a615e45"
 }
