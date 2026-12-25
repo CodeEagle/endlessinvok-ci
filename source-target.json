@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "5170a7d2ab6267eb4cbbfb61bf2132569d0cfd35",
   "last_release_tag": "v1.2.0-b176",
-  "updated_at": "2026-12-25T15:25:28.000Z",
-  "triggered_at": "2026-12-25T15:25:28.000Z",
-  "note": "main 21d138f8: fix s20 HUD & smart-panel scroll-cooldown locks + AGY-W9A (s07-s12) & AGY-W9B (s31/s35)",
-  "source_sha": "21d138f83f24d067dbde54a2297260954a615e45"
+  "updated_at": "2026-12-25T15:59:32.000Z",
+  "triggered_at": "2026-12-25T15:59:32.000Z",
+  "note": "main 96d88647: W5C-2 s35 multiline fix + probe pipe texel cap + AGY-W9A/B + s20/smart-panel unlatch",
+  "source_sha": "96d886471e8809d90f9277f2b74ea74ea108c412"
 }
