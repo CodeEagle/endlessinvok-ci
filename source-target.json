@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "d3c097ec4162bc271beb2d8f1158e3411cbf8c75",
   "last_release_tag": "v1.2.0-b175",
-  "updated_at": "2026-12-25T13:03:00.000Z",
+  "updated_at": "2026-12-25T13:29:25.318Z",
   "triggered_at": "2026-12-25T13:03:00.000Z",
   "note": "main 63093660: AGY-W6A/B/C/D s31 Pokemon duel + fullscreen BREAK/callout VFX + s13/s15/s18/s24/s32 zero-jank + 4 hubs W6-4 loop",
-  "source_sha": "63093660c79e81e3ebc0d01c9300730e10dc258b"
+  "source_sha": "37e8381223090c3172bedff43e9be76f00cec6d3"
 }
