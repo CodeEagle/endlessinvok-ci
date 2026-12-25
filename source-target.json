@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "77e0ea32297b04ec5d99715f436ac2af1dbe3bff",
   "last_release_tag": "v1.2.0-b163",
-  "updated_at": "2026-12-25T01:11:31.564Z",
+  "updated_at": "2026-12-25T01:40:32.876Z",
   "triggered_at": "2026-12-24T12:51:00Z",
   "note": "V135D fix bai-shou-yi-lan maxY=640 across 3 flutter tests + V135C + Perf Relay W4: 62e1b52c",
-  "source_sha": "77e0ea32297b04ec5d99715f436ac2af1dbe3bff"
+  "source_sha": "64660dfe43a7c033fb00921861eef5997eb6ee9a"
 }
