@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "28a3e3f96cba75e8e74690021ce76fdc8c429043",
   "last_release_tag": "v1.2.0-b180",
-  "updated_at": "2026-12-25T18:44:46.481Z",
-  "triggered_at": "2026-12-25T18:44:46.481Z",
-  "note": "main 42189f63: AGY-W11 Song jade-gold dock medallions & 22pt path strip safe padding",
-  "source_sha": "42189f635e8684bf415122734ea93e08b1c8e447"
+  "updated_at": "2026-12-25T19:04:22.010Z",
+  "triggered_at": "2026-12-25T19:04:22.010Z",
+  "note": "main 6de44699: AGY-W11 dock medallions + W4A-1 insetR>=6 + W7-H1 probe-pipe QuickJS P95<95ms",
+  "source_sha": "6de44699eb182f6f68b7d4a333e4e9cece96db89"
 }
