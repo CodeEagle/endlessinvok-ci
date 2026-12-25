@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "28a3e3f96cba75e8e74690021ce76fdc8c429043",
   "last_release_tag": "v1.2.0-b180",
-  "updated_at": "2026-12-25T18:41:41.749Z",
-  "triggered_at": "2026-12-25T18:18:51.069Z",
-  "note": "main 28a3e3f9: fix Public CI e2e onFrame scroll deadlock, float OtaReadyBanner 5s check, s01 View starter badge",
-  "source_sha": "28a3e3f96cba75e8e74690021ce76fdc8c429043"
+  "updated_at": "2026-12-25T18:44:46.481Z",
+  "triggered_at": "2026-12-25T18:44:46.481Z",
+  "note": "main 42189f63: AGY-W11 Song jade-gold dock medallions & 22pt path strip safe padding",
+  "source_sha": "42189f635e8684bf415122734ea93e08b1c8e447"
 }
