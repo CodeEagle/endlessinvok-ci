@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "b991b614b4a288f09f5ae235cec226db7f767d9a",
   "last_release_tag": "v1.2.0-b179",
-  "updated_at": "2026-12-25T18:06:47.037Z",
-  "triggered_at": "2026-12-25T16:58:09.000Z",
-  "note": "main ea2e6649: fix V100D-3 s33 gradient dot, s32 seal contrast, AGY-W10A/B, sprint cap",
-  "source_sha": "b991b614b4a288f09f5ae235cec226db7f767d9a"
+  "updated_at": "2026-12-25T18:18:51.069Z",
+  "triggered_at": "2026-12-25T18:18:51.069Z",
+  "note": "main 28a3e3f9: fix Public CI e2e onFrame scroll deadlock, float OtaReadyBanner 5s check, s01 View starter badge",
+  "source_sha": "28a3e3f96cba75e8e74690021ce76fdc8c429043"
 }
