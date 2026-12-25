@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "d3c097ec4162bc271beb2d8f1158e3411cbf8c75",
   "last_release_tag": "v1.2.0-b175",
-  "updated_at": "2026-12-25T14:00:30.000Z",
-  "triggered_at": "2026-12-25T14:00:30.000Z",
-  "note": "main 5cf80f8e: W6-2 arena fullscreen Pokemon theater + W6-3 zero-jank 5-element VFX + W7-P2 three-distances parallax + AGY-W7A/B/C + Relay-W23",
-  "source_sha": "5cf80f8e2fd2462aa0fc5babdfcca7af363a41a6"
+  "updated_at": "2026-12-25T14:09:39.000Z",
+  "triggered_at": "2026-12-25T14:09:39.000Z",
+  "note": "main 72255494: fix V102B-2 #155547 + W6-2/W6-3/W7-P2/AGY-W7/Relay-W23",
+  "source_sha": "72255494efa15067b6770c0c5dabdd6566c8c3ae"
 }
