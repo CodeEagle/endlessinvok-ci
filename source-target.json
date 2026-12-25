@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "2a387f7b62e6e9c6619749fa72c7407479e22894",
-  "last_release_tag": "v1.2.0-b166",
-  "updated_at": "2026-12-25T03:10:30.405Z",
+  "last_released_sha": "9bc0e8bf107b377d53ec230a1232c4817022babc",
+  "last_release_tag": "v1.2.0-b167",
+  "updated_at": "2026-12-25T04:52:18.882Z",
   "triggered_at": "2026-12-25T04:28:00Z",
   "note": "fix/idle-exp-progression-cap: stage level cap (15/30/55/75/100), idle anchor level cap & per-level decay, 10-chapter EXP curve recalibration (9bc0e8bf)",
   "source_sha": "9bc0e8bf107b377d53ec230a1232c4817022babc"
