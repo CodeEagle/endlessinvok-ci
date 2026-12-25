@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "d3c097ec4162bc271beb2d8f1158e3411cbf8c75",
   "last_release_tag": "v1.2.0-b175",
-  "updated_at": "2026-12-25T14:09:39.000Z",
-  "triggered_at": "2026-12-25T14:09:39.000Z",
-  "note": "main 72255494: fix V102B-2 #155547 + W6-2/W6-3/W7-P2/AGY-W7/Relay-W23",
-  "source_sha": "72255494efa15067b6770c0c5dabdd6566c8c3ae"
+  "updated_at": "2026-12-25T14:32:38.000Z",
+  "triggered_at": "2026-12-25T14:32:38.000Z",
+  "note": "main 1516467f: AGY-W8A/B/C s04/s13/s15/s17/s18/s21/s24/s25/s26 zero-jank + V102B fix + W6-2/W6-3/W7-P2",
+  "source_sha": "1516467fa84a9f69adb749fcb889881b3de3f525"
 }
