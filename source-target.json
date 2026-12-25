@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "6de44699eb182f6f68b7d4a333e4e9cece96db89",
-  "last_release_tag": "v1.2.0-b181",
-  "updated_at": "2026-12-25T19:48:51.351Z",
+  "last_released_sha": "d374483b179194c595676376b2524de1de422af8",
+  "last_release_tag": "v1.2.0-b182",
+  "updated_at": "2026-12-25T20:06:01.183Z",
   "triggered_at": "2026-12-25T19:48:51.351Z",
   "note": "main d374483b: AGY-W12 s15/s18 + W6-5 layout + W6-1 fullscreen Pokemon battle",
   "source_sha": "d374483b179194c595676376b2524de1de422af8"
