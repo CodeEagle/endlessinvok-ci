@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "96d886471e8809d90f9277f2b74ea74ea108c412",
-  "last_release_tag": "v1.2.0-b177",
-  "updated_at": "2026-12-25T16:58:09.000Z",
+  "last_released_sha": "ea2e66498402e359c9e92142b94fca9a80eab531",
+  "last_release_tag": "v1.2.0-b178",
+  "updated_at": "2026-12-25T17:19:27.247Z",
   "triggered_at": "2026-12-25T16:58:09.000Z",
   "note": "main ea2e6649: fix V100D-3 s33 gradient dot, s32 seal contrast, AGY-W10A/B, sprint cap",
   "source_sha": "ea2e66498402e359c9e92142b94fca9a80eab531"
