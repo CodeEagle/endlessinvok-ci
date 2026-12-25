@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "4875ec48d8a8a797c02074dab222b2ac1d3289ef",
-  "last_release_tag": "v1.2.0-b172",
-  "updated_at": "2026-12-25T10:07:12.289Z",
+  "last_released_sha": "6044869065d7c9e1593ed269c195c2818bb14408",
+  "last_release_tag": "v1.2.0-b173",
+  "updated_at": "2026-12-25T10:10:30.335Z",
   "triggered_at": "2026-12-25T10:07:12.289Z",
   "note": "main 95bd0eea: Wave-4D/4E-R2 + Wave-5A/5B/5C + Relay-W21 + s01/s24/s26/s29/s35 real-device readability & CI gates (b173)",
   "source_sha": "95bd0eea62d059baabc87d81fafd7ffdc9c5bbd6"
