@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "d8417acc31229ee6e0b2c36efbc563781c3c78c1",
-  "last_release_tag": "v1.2.0-b171",
-  "updated_at": "2026-12-25T09:31:13.320Z",
+  "last_released_sha": "4875ec48d8a8a797c02074dab222b2ac1d3289ef",
+  "last_release_tag": "v1.2.0-b172",
+  "updated_at": "2026-12-25T09:50:38.090Z",
   "triggered_at": "2026-12-25T08:20:45.307Z",
   "note": "main 4875ec48: Wave-4A/B/C/D/E + Wave-3A-R2 + Relay-W20 + StageTunePanel 3-row + FormationPresetStrip square1x1 (b171)",
   "source_sha": "6044869065d7c9e1593ed269c195c2818bb14408"
