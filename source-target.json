@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "6de44699eb182f6f68b7d4a333e4e9cece96db89",
   "last_release_tag": "v1.2.0-b181",
-  "updated_at": "2026-12-25T19:26:32.429Z",
-  "triggered_at": "2026-12-25T19:04:22.010Z",
-  "note": "main 6de44699: AGY-W11 dock medallions + W4A-1 insetR>=6 + W7-H1 probe-pipe QuickJS P95<95ms",
-  "source_sha": "6de44699eb182f6f68b7d4a333e4e9cece96db89"
+  "updated_at": "2026-12-25T19:32:22.003Z",
+  "triggered_at": "2026-12-25T19:32:22.003Z",
+  "note": "main 7af422d7: AGY-W12 s15/s18 workshop perf + W6-5 Carbon-approved layout rationalization",
+  "source_sha": "7af422d769b6f0cd803594a580ef1eb153fb7212"
 }
