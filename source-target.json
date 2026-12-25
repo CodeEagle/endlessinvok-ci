@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "39bf0c35b3ddd14598b14850829f16a79eaa4e5b",
-  "last_release_tag": "v1.2.0-b169",
-  "updated_at": "2026-12-25T08:45:09.717Z",
+  "last_released_sha": "56a78ae644c6162b683758b331da86648222a298",
+  "last_release_tag": "v1.2.0-b170",
+  "updated_at": "2026-12-25T08:59:42.164Z",
   "triggered_at": "2026-12-25T08:20:45.307Z",
   "note": "main d8417acc: Wave-3A/B/C, Relay-W19 & StageTunePanel E2E/VisualGate fix (b170)",
   "source_sha": "d8417acc31229ee6e0b2c36efbc563781c3c78c1"
