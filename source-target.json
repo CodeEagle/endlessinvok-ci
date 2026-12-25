@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "96d886471e8809d90f9277f2b74ea74ea108c412",
   "last_release_tag": "v1.2.0-b177",
-  "updated_at": "2026-12-25T16:21:45.833Z",
-  "triggered_at": "2026-12-25T15:59:32.000Z",
-  "note": "main 96d88647: W5C-2 s35 multiline fix + probe pipe texel cap + AGY-W9A/B + s20/smart-panel unlatch",
-  "source_sha": "96d886471e8809d90f9277f2b74ea74ea108c412"
+  "updated_at": "2026-12-25T16:31:22.000Z",
+  "triggered_at": "2026-12-25T16:31:22.000Z",
+  "note": "main 7279dfe9: AGY-W10A (s18 zero-scroll + s15 stagger) + AGY-W10B (s30/s32/s33 image ops) + restore sprint texel cap",
+  "source_sha": "7279dfe915fe8eee48f5b60319e039ba426b92e4"
 }
