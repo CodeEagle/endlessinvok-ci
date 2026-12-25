@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "d3c097ec4162bc271beb2d8f1158e3411cbf8c75",
-  "last_release_tag": "v1.2.0-b175",
-  "updated_at": "2026-12-25T15:00:25.000Z",
+  "last_released_sha": "5170a7d2ab6267eb4cbbfb61bf2132569d0cfd35",
+  "last_release_tag": "v1.2.0-b176",
+  "updated_at": "2026-12-25T15:23:41.002Z",
   "triggered_at": "2026-12-25T15:00:25.000Z",
   "note": "main 5170a7d2: fix Bug A/B/C (s16/s21 scroll-cooldown labels, v122b text style key, 01_workshop HUD gold filigree) + AGY-W8A/B/C",
   "source_sha": "5170a7d2ab6267eb4cbbfb61bf2132569d0cfd35"
