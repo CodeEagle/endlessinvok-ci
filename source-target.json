@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "6ca836cbd74280ab8295836b1c6fa24a89efe08c",
   "last_release_tag": "v1.2.0-b192",
-  "updated_at": "2026-12-26T22:57:30Z",
-  "triggered_at": "2026-12-26T22:57:30Z",
-  "note": "main 03e9bf23: Wave 15 AGY-W15A..C (s18/s13/s15 zero-upload + s24/s26 warm wake <16ms + s09 scroll pause + Batch 3 26x 256px Song-Qinglv HD SHPK -848KB) + probe pipe costCap=12 P95 fix",
-  "source_sha": "03e9bf237fa87d9535cd2a66ad960028aeb9b298"
+  "updated_at": "2026-12-26T23:38:32Z",
+  "triggered_at": "2026-12-26T23:38:32Z",
+  "note": "main f6cddb65: Wave 16 (lift Batch 3 dead-black <=0.12 -250KB + probePipe costCap<=10.5 P95 + altar isFullyColdHydrated idle=0 + s18/s15 perf SLA)",
+  "source_sha": "f6cddb6520ec3bf16cbd0b0d77ef52a61ce82298"
 }
