@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "87b04ca63ca544a85d00a0d8933ecd792341e0a0",
   "last_release_tag": "v1.2.0-b186",
-  "updated_at": "2026-12-26T05:03:30.000Z",
-  "triggered_at": "2026-12-26T05:03:30.000Z",
-  "note": "main b4f98073: W8 all gates + Tier-0 prey slot cap + rawDt adaptive throttle + iOS TestFlight C-ABI/altool fix",
-  "source_sha": "b4f98073cb1760fffc71986994a798521427fad7"
+  "updated_at": "2026-12-26T05:15:45.000Z",
+  "triggered_at": "2026-12-26T05:15:45.000Z",
+  "note": "main a57005e3: W8 all gates + s01 slot 0/1 highPriority prey + probe rawDt reset + iOS TestFlight C-ABI/altool fix",
+  "source_sha": "a57005e349b179c32ae8453cadb0f265f41e34e9"
 }
