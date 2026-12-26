@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "d19612a709e68528d73f820f3922891198c8693a",
-  "last_release_tag": "v1.2.0-b190",
-  "updated_at": "2026-12-26T11:41:00Z",
+  "last_released_sha": "1b2889d1f3aeace5a4f1b4cdbcb0afc9418c52f3",
+  "last_release_tag": "v1.2.0-b191",
+  "updated_at": "2026-12-26T11:57:55.876Z",
   "triggered_at": "2026-12-26T11:41:00Z",
   "note": "main 1b2889d1: Wave 13 AGY-W13A..D (12-slot Arena deadlock fix + 18 classic 256px HD SHPK + zero full_* 32x32 UI leaks + s02/s15/s18/s22/s01 perf + s31 TsubuNova VFX + W7-P1 135 asymmetric Song-Qinglv parallax)",
   "source_sha": "1b2889d1f3aeace5a4f1b4cdbcb0afc9418c52f3"
