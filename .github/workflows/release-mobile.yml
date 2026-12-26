@@ -1324,8 +1324,9 @@ jobs:
           flutter pub get >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
           flutter build ios --release --no-codesign --tree-shake-icons >> "$RUNNER_TEMP/ci-logs/ios.log" 2>&1
           BIN_PATH="build/ios/iphoneos/Runner.app/Runner"
+          nm -gU "$BIN_PATH" > "$RUNNER_TEMP/ios-bin-syms.txt"
           for sym in "_pocket_create" "_pocket_destroy" "_pocket_frame_binary"; do
-            nm -gU "$BIN_PATH" | grep -q "$sym"
+            grep -Fq -- "$sym" "$RUNNER_TEMP/ios-bin-syms.txt"
           done
           echo "Unsigned iOS C-ABI verification: passed"
 
