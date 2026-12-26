@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "6ca836cbd74280ab8295836b1c6fa24a89efe08c",
-  "last_release_tag": "v1.2.0-b192",
-  "updated_at": "2026-12-26T23:38:32Z",
+  "last_released_sha": "f6cddb6520ec3bf16cbd0b0d77ef52a61ce82298",
+  "last_release_tag": "v1.2.0-b193",
+  "updated_at": "2026-12-26T23:58:32.882Z",
   "triggered_at": "2026-12-26T23:38:32Z",
   "note": "main f6cddb65: Wave 16 (lift Batch 3 dead-black <=0.12 -250KB + probePipe costCap<=10.5 P95 + altar isFullyColdHydrated idle=0 + s18/s15 perf SLA)",
   "source_sha": "f6cddb6520ec3bf16cbd0b0d77ef52a61ce82298"
