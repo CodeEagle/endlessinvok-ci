@@ -1,0 +1,203 @@
+name: EndlessInvok Cloud TsubuNova VFX Bake & Audit (Zero-Leak)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "source-target.json"
+      - ".github/workflows/vfx-tsubunova-bake.yml"
+  workflow_call:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: endlessinvok-vfx-tsubunova-bake
+  cancel-in-progress: true
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  bake-and-audit-vfx:
+    name: Cloud Bake 8 Song-Qinglv TsubuNova Flipbooks & Audit Sheet (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install Python Pillow & NumPy
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil python3-numpy unzip
+
+      - name: Cache TsubuNova v5.0.1 Node Package
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tsubunova
+          key: tsubunova-node-v5.0.1-7bfa48216028a0914d8af30b3668e91f2991c0c57673a61b796a904234240e35
+
+      - name: Resolve Target Ref & Checkout Private Source
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="$INPUT_REF"
+          TARGET_SHA="$INPUT_SHA"
+          if [[ "$EVENT_NAME" != "workflow_dispatch" && "$EVENT_NAME" != "workflow_call" ]]; then
+            TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
+            TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs"
+          LOG="$RUNNER_TEMP/ci-logs/vfx-bake.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -n "$TARGET_SHA" ]]; then
+            for attempt in 1 2 3; do
+              if git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+                break
+              fi
+              sleep 3
+            done
+            git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$RUNNER_TEMP/work/EndlessInvok" rev-parse HEAD)"
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+
+      - name: Cloud Bake & Audit TsubuNova Flipbook VFX
+        id: bake_vfx
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ci-logs/vfx-bake.log"
+          if [[ ! -f scripts/cloud_bake_tsubunova_vfx.mjs || ! -f vfx/tsubunova/manifest.json ]]; then
+            echo "TsubuNova bake scripts not present on this commit; skipping" | tee -a "$LOG"
+            exit 0
+          fi
+          EXPECTED_SHA="7bfa48216028a0914d8af30b3668e91f2991c0c57673a61b796a904234240e35"
+          CACHE_DIR="$HOME/.cache/tsubunova"
+          ZIP_PATH="$CACHE_DIR/TsubuNova-Node.zip"
+          mkdir -p "$CACHE_DIR"
+          if [[ ! -f "$ZIP_PATH" ]] || [[ "$(sha256sum "$ZIP_PATH" | awk '{print $1}')" != "$EXPECTED_SHA" ]]; then
+            curl -fsSL --retry 4 --retry-delay 2 "https://github.com/HarukiExplorer/TsubuNova/releases/download/v5.0.1/TsubuNova-Node.zip" -o "$ZIP_PATH"
+          fi
+          ACTUAL_SHA="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
+          if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::TsubuNova-Node.zip SHA256 mismatch: $ACTUAL_SHA != $EXPECTED_SHA" | tee -a "$LOG"
+            exit 1
+          fi
+          TSUBU_DIR="$RUNNER_TEMP/tsubunova-v5.0.1"
+          rm -rf "$TSUBU_DIR"
+          mkdir -p "$TSUBU_DIR"
+          unzip -q -o "$ZIP_PATH" -d "$TSUBU_DIR"
+          node scripts/cloud_bake_tsubunova_vfx.mjs --tsubunova-dir "$TSUBU_DIR" >> "$LOG" 2>&1
+          python3 scripts/audit_tsubunova_vfx_gate.py --dir assets/runtime --out-sheet vfx_audit_sheet.png >> "$LOG" 2>&1
+          node scripts/check_pocket_compliance.mjs >> "$LOG" 2>&1
+          echo "Cloud TsubuNova bake + audit + compliance: passed"
+
+      - name: Push VFX Audit Sheet & Status to Private EndlessInvok Branch
+        if: always() && steps.src.outputs.sha != ''
+        env:
+          SOURCE_SHA: ${{ steps.src.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+          BAKE_OUTCOME: ${{ steps.bake_vfx.outcome }}
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/sync-vfx-audit"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cd "$STAGE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          printf '{"workflow":"vfx-tsubunova-bake.yml","status":"%s","sha":"%s","runId":"%s","runUrl":"%s","updatedAt":"%s"}\n' \
+            "$BAKE_OUTCOME" "$SOURCE_SHA" "$RUN_ID" "$RUN_URL" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > status.json
+          if [[ -f "$RUNNER_TEMP/work/EndlessInvok/vfx_audit_sheet.png" ]]; then
+            cp -f "$RUNNER_TEMP/work/EndlessInvok/vfx_audit_sheet.png" "$STAGE/vfx_audit_sheet.png"
+          fi
+          if [[ -f "$RUNNER_TEMP/ci-logs/vfx-bake.log" ]]; then
+            tail -n 300 "$RUNNER_TEMP/ci-logs/vfx-bake.log" > vfx-bake.log
+          fi
+          git add -A
+          git commit -q -m "ci(vfx-audit): ${SOURCE_SHA:0:7} (${BAKE_OUTCOME})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3; do
+            if git push -f ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-vfx-audit >/dev/null 2>&1 \
+              || git push -f git@github.com:CodeEagle/EndlessInvok.git HEAD:refs/heads/ci-vfx-audit >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
+          echo "Synced vfx_audit_sheet.png + status.json to CodeEagle/EndlessInvok@ci-vfx-audit"
+
+      - name: Enforce VFX Bake & Audit Gate
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.bake_vfx.outcome }}" != "success" ]]; then
+            echo "::error::Cloud TsubuNova bake/audit failed: bake_vfx=${{ steps.bake_vfx.outcome }}"
+            exit 1
+          fi
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/sync-vfx-audit" "$RUNNER_TEMP/tsubunova-v5.0.1" "$RUNNER_TEMP/id_ed25519"

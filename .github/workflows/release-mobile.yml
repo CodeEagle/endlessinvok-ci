@@ -265,6 +265,43 @@ jobs:
           echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "Pocket win32-x64 SDK installed"
 
+      - name: Cache TsubuNova v5.0.1 Node Package
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tsubunova
+          key: tsubunova-node-v5.0.1-7bfa48216028a0914d8af30b3668e91f2991c0c57673a61b796a904234240e35
+
+      - name: Cloud Bake TsubuNova Flipbook VFX
+        timeout-minutes: 8
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/guest-win.log")"
+          if [[ -f scripts/cloud_bake_tsubunova_vfx.mjs && -f vfx/tsubunova/manifest.json ]]; then
+            EXPECTED_SHA="7bfa48216028a0914d8af30b3668e91f2991c0c57673a61b796a904234240e35"
+            CACHE_DIR="$HOME/.cache/tsubunova"
+            ZIP_PATH="$CACHE_DIR/TsubuNova-Node.zip"
+            mkdir -p "$CACHE_DIR"
+            if [[ ! -f "$ZIP_PATH" ]] || [[ "$(sha256sum "$ZIP_PATH" | awk '{print $1}')" != "$EXPECTED_SHA" ]]; then
+              curl -fsSL --retry 4 --retry-delay 2 "https://github.com/HarukiExplorer/TsubuNova/releases/download/v5.0.1/TsubuNova-Node.zip" -o "$ZIP_PATH"
+            fi
+            ACTUAL_SHA="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
+            if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+              echo "::error::TsubuNova-Node.zip SHA256 mismatch: $ACTUAL_SHA != $EXPECTED_SHA" | tee -a "$LOG"
+              exit 1
+            fi
+            TSUBU_DIR="$(cygpath -m "$RUNNER_TEMP/tsubunova-v5.0.1")"
+            rm -rf "$TSUBU_DIR"
+            mkdir -p "$TSUBU_DIR"
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q -o "$ZIP_PATH" -d "$TSUBU_DIR"
+            else
+              powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$ZIP_PATH")' -DestinationPath '$(cygpath -w "$TSUBU_DIR")' -Force"
+            fi
+            node scripts/cloud_bake_tsubunova_vfx.mjs --tsubunova-dir "$TSUBU_DIR" >> "$LOG" 2>&1
+            echo "Cloud Bake TsubuNova Flipbook VFX: passed"
+          fi
+
       - name: Run Check, Lint & Cloud Bytecode Build Gate
         timeout-minutes: 7
         working-directory: ${{ runner.temp }}/work/EndlessInvok
