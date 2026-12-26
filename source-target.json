@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "7d25a83ed5c8aa3dd8bd29d8c95df9c330b15b70",
-  "last_release_tag": "v1.2.0-b185",
-  "updated_at": "2026-12-26T04:08:57.052Z",
+  "last_released_sha": "87b04ca63ca544a85d00a0d8933ecd792341e0a0",
+  "last_release_tag": "v1.2.0-b186",
+  "updated_at": "2026-12-26T04:23:27.575Z",
   "triggered_at": "2026-12-26T03:12:46.006Z",
   "note": "main 9761adda: W7-P3 + W8-0 TestFlight Metal + W8-1/2 Fullscreen Battle & Coldstart + W8-3/5 S01 Wild Prey & Visual Gates + W8-6 Cloud TsubuNova VFX",
   "source_sha": "87b04ca63ca544a85d00a0d8933ecd792341e0a0"
