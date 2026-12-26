@@ -245,9 +245,7 @@ jobs:
           const [sha, tag] = process.argv.slice(2);
           const cur = JSON.parse(readFileSync("source-target.json", "utf8"));
           cur.source_ref = "main";
-          if (!cur.source_sha || cur.source_sha === sha) {
-            cur.source_sha = sha;
-          }
+          cur.source_sha = sha;
           cur.last_released_sha = sha;
           cur.last_release_tag = tag;
           cur.updated_at = new Date().toISOString();

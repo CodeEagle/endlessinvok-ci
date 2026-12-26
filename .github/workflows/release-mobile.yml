@@ -121,7 +121,7 @@ jobs:
           fi
           TARGET_REF="$INPUT_REF"
           TARGET_SHA="$INPUT_SHA"
-          if [[ "${EVENT_NAME:-}" != "workflow_dispatch" && "${EVENT_NAME:-}" != "workflow_call" ]]; then
+          if [[ -z "${TARGET_SHA:-}" && "${EVENT_NAME:-}" != "workflow_dispatch" ]]; then
             TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
             TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
           fi
