@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "last_released_sha": "cef8cf10665de8ffa215893833f39d66a8a5388f",
-  "last_release_tag": "v1.2.0-b189",
-  "updated_at": "2026-12-26T05:38:21.564Z",
+  "last_released_sha": "d19612a709e68528d73f820f3922891198c8693a",
+  "last_release_tag": "v1.2.0-b190",
+  "updated_at": "2026-12-26T05:58:29.504Z",
   "triggered_at": "2026-12-26T05:38:00.961Z",
   "note": "main d19612a7: W8 all gates + probe solo large commit + iOS TestFlight C-ABI/altool",
-  "source_sha": "cef8cf10665de8ffa215893833f39d66a8a5388f"
+  "source_sha": "d19612a709e68528d73f820f3922891198c8693a"
 }
