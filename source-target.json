@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "e6768bcb082fab6bc9ed01ac9d1417431f867970",
   "last_release_tag": "v1.2.0-b202",
-  "updated_at": "2026-12-27T12:13:07.359Z",
-  "triggered_at": "2026-12-27T07:03:40Z",
-  "note": "main e6768bcb: Wave 25 (s04 42x36 prioritizeCore+isOpaqueFullscreenPetOverlayOpen occlusion+restoreActiveHz timer, s15 deterministic 13-frame reveal, s13/s24/s26/s32/s04 warm-switch <=16ms pre-fold, s02/s14/s19 j32 elimination)",
-  "source_sha": "b04f11cdbd1d59d0e8d21d6a77540ab02b8db9a4"
+  "updated_at": "2026-12-27T12:30:17Z",
+  "triggered_at": "2026-12-27T12:30:17Z",
+  "note": "main 7c7f1273: W14-H1 (lock QuickJS P95=44.87ms <95ms/32ms gate, probePipe <=10.5u/2.5ms slice guard, maxTotalAssetsBytes=384MiB budget calibration eliminating warning, agy_w18+w14h1 registered 289/289 green)",
+  "source_sha": "7c7f1273ac2c2f77eeae973d8263d40bc331b144"
 }
