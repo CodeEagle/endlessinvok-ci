@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "09af9f9d678604e829f1c7a021579905553b8da3",
   "last_release_tag": "v1.2.0-b196",
-  "updated_at": "2026-12-27T01:55:40.113Z",
-  "triggered_at": "2026-12-27T01:38:50Z",
-  "note": "main 09af9f9d: Wave 19 (defer auto OTA 75s + scroll/transition check, dual-Image InkWaveArtifactDock, warm skip0 for s13/s26/s32, stagger s15 & rebalance s24 2-step frames)",
-  "source_sha": "09af9f9d678604e829f1c7a021579905553b8da3"
+  "updated_at": "2026-12-27T02:56:25.674Z",
+  "triggered_at": "2026-12-27T02:56:25Z",
+  "note": "main f785897b: Wave 20 (AGY-W20A s10 scroll freeze, s14 0-upload tune, s22/s15/s04/s24 stagger & s13/s26/s32 warm fold + AGY-W20B s01 chunked bake/wb64 priority/boot IPC defer & s02 lazy theater)",
+  "source_sha": "f785897bf730f80265b08829f1cd83fc4bed5693"
 }
