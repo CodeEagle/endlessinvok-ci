@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "0538a673df91d859f50b049ad9eda142eedea0aa",
-  "last_release_tag": "v1.2.0-b194",
-  "updated_at": "2026-12-27T00:48:30.000Z",
+  "last_released_sha": "3684af677a19527f0ae1e5b77fe2b5646a581211",
+  "last_release_tag": "v1.2.0-b195",
+  "updated_at": "2026-12-27T01:12:14.004Z",
   "triggered_at": "2026-12-27T00:48:30Z",
   "note": "main 3684af67: Wave 18 (slice 256x256 composite decode for probe P95 + incremental phase0/5 10.8 cap + 75s cold OTA quiet for s10 + restore Tier-1 prewarm for s13/s26/s32)",
   "source_sha": "3684af677a19527f0ae1e5b77fe2b5646a581211"
