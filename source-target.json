@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "f785897bf730f80265b08829f1cd83fc4bed5693",
-  "last_release_tag": "v1.2.0-b197",
-  "updated_at": "2026-12-27T03:38:45Z",
+  "last_released_sha": "f4166717ff467e33687609ea716b6a0169444f42",
+  "last_release_tag": "v1.2.0-b198",
+  "updated_at": "2026-12-27T04:06:42.744Z",
   "triggered_at": "2026-12-27T03:38:45Z",
   "note": "main f4166717: Wave 21 (AGY-W21 s10 119ms scroll spike shield+warmup preempt, s22 j32=1 advisor/corners split, s13/s24/s26/s32 classic bottom-tab warm fold <=16ms toward 35/36 Perf SLA)",
   "source_sha": "f4166717ff467e33687609ea716b6a0169444f42"
