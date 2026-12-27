@@ -1,0 +1,116 @@
+name: Deploy EndlessInvok CI Workbench (gh-pages, Zero-Leak)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "source-target.json"
+      - ".github/workflows/deploy-ci-workbench.yml"
+      - "scripts/build_ci_workbench.py"
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: endlessinvok-ci-workbench-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy-workbench:
+    name: Build & Publish Zero-Leak CI Workbench to gh-pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout CI Repo
+        uses: actions/checkout@v5
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Workbench Generator Self-Test
+        run: python3 scripts/build_ci_workbench.py --self-test
+
+      - name: Preserve Existing acceptance/ Subpath from gh-pages (if present)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT_SITE="$RUNNER_TEMP/workbench-site"
+          PREV_DIR="$RUNNER_TEMP/prev-gh-pages"
+          rm -rf "$OUT_SITE" "$PREV_DIR"
+          mkdir -p "$OUT_SITE"
+          if git clone --depth=1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$PREV_DIR" >/dev/null 2>&1; then
+            if [[ -d "$PREV_DIR/acceptance" ]]; then
+              cp -R "$PREV_DIR/acceptance" "$OUT_SITE/acceptance"
+              echo "Preserved existing acceptance/ subpath from gh-pages"
+            fi
+          else
+            echo "No existing gh-pages branch found; initializing fresh site"
+          fi
+
+      - name: Build Zero-Leak CI Workbench Static Site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT_SITE="$RUNNER_TEMP/workbench-site"
+          python3 scripts/build_ci_workbench.py \
+            --source-target source-target.json \
+            --out-dir "$OUT_SITE" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --releases-repo "CodeEagle/endlessinvok-releases"
+
+      - name: Verify Zero-Leak Security Gate
+        run: |
+          set -euo pipefail
+          python3 scripts/build_ci_workbench.py --verify-zero-leak "$RUNNER_TEMP/workbench-site"
+
+      - name: Publish Static Workbench to gh-pages Branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT_SITE="$RUNNER_TEMP/workbench-site"
+          cd "$OUT_SITE"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          git commit -q -m "docs(workbench): deploy zero-leak CI workbench (${SHORT_SHA})"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/gh-pages
+          echo "Published zero-leak CI workbench to ${GITHUB_REPOSITORY}@gh-pages"
+
+      - name: Write Step Summary
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/workbench-site/workbench-data.json" << 'PY' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          import json, os, sys
+          p = sys.argv[1]
+          if not os.path.isfile(p):
+              print("## EndlessInvok CI Workbench\n\nWorkbench data JSON not generated.")
+              sys.exit(0)
+          d = json.load(open(p, encoding="utf-8"))
+          ota = d.get("ota", {})
+          st = d.get("sourceTarget", {})
+          print(f"## 《山海异兽传》CI 运维工作台已部署 (`gh-pages`)")
+          print("")
+          print(f"- **线上 OTA 基线**: `{ota.get('tag', '—')}` (发布短 SHA: `{ota.get('shortReleasedSha', '—')}`)")
+          print(f"- **当前追踪目标**: `{st.get('sourceRef', 'main')}` @ `{st.get('shortSourceSha', '—')}`")
+          print(f"- **多平台验收子看板**: `{'已接入' if d.get('acceptance', {}).get('available') else '待接入 (acceptance/)'}`")
+          print("")
+          print("| 工作流 | 状态 | Run | 分支 | 更新时间 |")
+          print("| :--- | :---: | :---: | :--- | :--- |")
+          for pipe in d.get("pipelines", []):
+              rn = f"#{pipe['runNumber']}" if pipe.get("runNumber") else "—"
+              print(f"| {pipe['title']} | `{pipe['state']}` | {rn} | `{pipe.get('branch') or '—'}` | {pipe.get('updatedAt') or '—'} |")
+          PY
