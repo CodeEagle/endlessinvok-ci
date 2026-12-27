@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "e6768bcb082fab6bc9ed01ac9d1417431f867970",
   "last_release_tag": "v1.2.0-b202",
-  "updated_at": "2026-12-27T07:22:14.430Z",
+  "updated_at": "2026-12-27T12:13:07.359Z",
   "triggered_at": "2026-12-27T07:03:40Z",
   "note": "main e6768bcb: Wave 25 (s04 42x36 prioritizeCore+isOpaqueFullscreenPetOverlayOpen occlusion+restoreActiveHz timer, s15 deterministic 13-frame reveal, s13/s24/s26/s32/s04 warm-switch <=16ms pre-fold, s02/s14/s19 j32 elimination)",
-  "source_sha": "e6768bcb082fab6bc9ed01ac9d1417431f867970"
+  "source_sha": "b04f11cdbd1d59d0e8d21d6a77540ab02b8db9a4"
 }
