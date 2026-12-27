@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "95e41ed2441e80a2aad3fb2d74916c4203cf26ca",
   "last_release_tag": "v1.2.0-b199",
-  "updated_at": "2026-12-27T04:45:49.486Z",
-  "triggered_at": "2026-12-27T04:22:20Z",
-  "note": "main 95e41ed2: Wave 22 (visual s10/s32 portraits, tofu arrow fix, emaBakeFrameDtMs decay, modal Tier-0 yield, longFrame filter & 35/36 Perf SLA)",
-  "source_sha": "95e41ed2441e80a2aad3fb2d74916c4203cf26ca"
+  "updated_at": "2026-12-27T05:16:05Z",
+  "triggered_at": "2026-12-27T05:16:05Z",
+  "note": "main eaf00863: Wave 23 (Public CI s01 foraging capDim=52 + axis-aligned patrol unblock, s04/s10 occluded Tier-0 yield + 128 POT, s15 +1 step & s32 inner-slot codexWarmQuiet)",
+  "source_sha": "eaf008639cc2cfb43a143fd7c8a6b1c41052f977"
 }
