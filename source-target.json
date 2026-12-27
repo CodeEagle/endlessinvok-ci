@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "3684af677a19527f0ae1e5b77fe2b5646a581211",
-  "last_release_tag": "v1.2.0-b195",
-  "updated_at": "2026-12-27T01:38:50.656Z",
+  "last_released_sha": "09af9f9d678604e829f1c7a021579905553b8da3",
+  "last_release_tag": "v1.2.0-b196",
+  "updated_at": "2026-12-27T01:55:40.113Z",
   "triggered_at": "2026-12-27T01:38:50Z",
   "note": "main 09af9f9d: Wave 19 (defer auto OTA 75s + scroll/transition check, dual-Image InkWaveArtifactDock, warm skip0 for s13/s26/s32, stagger s15 & rebalance s24 2-step frames)",
   "source_sha": "09af9f9d678604e829f1c7a021579905553b8da3"
