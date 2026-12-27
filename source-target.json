@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "eaf008639cc2cfb43a143fd7c8a6b1c41052f977",
-  "last_release_tag": "v1.2.0-b200",
-  "updated_at": "2026-12-27T06:06:58Z",
+  "last_released_sha": "c9d3f86c09de81346683e9504fa1d8cc180fbc9c",
+  "last_release_tag": "v1.2.0-b201",
+  "updated_at": "2026-12-27T06:25:09.540Z",
   "triggered_at": "2026-12-27T06:06:58Z",
   "note": "main c9d3f86c: Wave 24 (Public CI s15 stats e2e unblock, s04 42x36 prewarm+flushDeferredSlotBinds, classic bottom-tab warm-switch Frame-0 tightening toward 35/36 Perf SLA)",
   "source_sha": "c9d3f86c09de81346683e9504fa1d8cc180fbc9c"
