@@ -1,0 +1,1260 @@
+name: EndlessInvok Full-Platform Acceptance Matrix & gh-pages Dashboard (Zero-Leak)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "source-target.json"
+      - ".github/workflows/acceptance-matrix.yml"
+      - "scripts/build_acceptance_dashboard.py"
+  schedule:
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch or tag in CodeEagle/EndlessInvok"
+        required: false
+        default: "main"
+        type: string
+      source_sha:
+        description: "Optional exact 40-char commit SHA in CodeEagle/EndlessInvok"
+        required: false
+        default: ""
+        type: string
+      publish_gh_pages:
+        description: "Push sanitized static Acceptance Dashboard to CodeEagle/endlessinvok-releases (gh-pages)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: endlessinvok-acceptance-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
+jobs:
+  prepare-guest-bundle:
+    name: Build Guest QJBC/PAK Bundle (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha: ${{ steps.src.outputs.sha }}
+      source_ref: ${{ steps.src.outputs.source_ref }}
+      ota_version: ${{ steps.src.outputs.ota_version }}
+      build_outcome: ${{ steps.build_guest.outcome }}
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Resolve Target Ref & Checkout Private Source
+        id: src
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.source_ref }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_SOURCE_SSH_KEY secret"
+            exit 1
+          fi
+          TARGET_REF="${INPUT_REF:-}"
+          TARGET_SHA="${INPUT_SHA:-}"
+          OTA_VER="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.last_release_tag||"")')"
+          if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            TARGET_REF="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_ref||"main")')"
+            TARGET_SHA="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync("ci-repo/source-target.json","utf8")); console.log(d.source_sha||"")')"
+          fi
+          TARGET_REF="${TARGET_REF:-main}"
+          WORK_ROOT="$(cygpath -m "$RUNNER_TEMP/work")"
+          LOG_DIR="$(cygpath -m "$RUNNER_TEMP/ci-logs")"
+          KEY_PATH="$(cygpath -m "$RUNNER_TEMP/id_ed25519")"
+          mkdir -p "$WORK_ROOT" "$LOG_DIR"
+          LOG="$LOG_DIR/prep-win.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" | tr -d '\r' > "$KEY_PATH"
+          chmod 600 "$KEY_PATH" || true
+          export GIT_SSH_COMMAND="ssh -i \"$KEY_PATH\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          CLONED=0
+          for attempt in 1 2 3 4; do
+            rm -rf "$WORK_ROOT/EndlessInvok"
+            if git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1 \
+              || git -c core.autocrlf=false clone --depth=1 --branch "$TARGET_REF" git@github.com:CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1; then
+              CLONED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$CLONED" != "1" ]]; then
+            echo "::error::Failed to clone EndlessInvok" | tee -a "$LOG"
+            exit 1
+          fi
+          if [[ -n "$TARGET_SHA" ]]; then
+            for attempt in 1 2 3; do
+              if git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1; then
+                break
+              fi
+              sleep 3
+            done
+            git -C "$WORK_ROOT/EndlessInvok" -c core.autocrlf=false checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          fi
+          ACTUAL_SHA="$(git -C "$WORK_ROOT/EndlessInvok" rev-parse HEAD)"
+          echo "sha=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
+          echo "ota_version=$OTA_VER" >> "$GITHUB_OUTPUT"
+          echo "Checked out EndlessInvok@${ACTUAL_SHA:0:7} ($TARGET_REF)"
+
+      - name: Install Official Pocket Standalone SDK (win32-x64)
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$(cygpath -m "$RUNNER_TEMP/pocket-sdk")"
+          INST_MJS="$(cygpath -m "$RUNNER_TEMP/install_studio.mjs")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/prep-win.log")"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/pocket-sdk"
+            if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS" \
+              && node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1; then
+              break
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              echo "::error::Pocket win32-x64 SDK install failed after 4 attempts"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Cache TsubuNova v5.0.1 Node Package
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tsubunova
+          key: tsubunova-node-v5.0.1-7bfa48216028a0914d8af30b3668e91f2991c0c57673a61b796a904234240e35
+
+      - name: Cloud Bake TsubuNova Flipbook VFX
+        timeout-minutes: 8
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/prep-win.log")"
+          if [[ -f scripts/cloud_bake_tsubunova_vfx.mjs && -f vfx/tsubunova/manifest.json ]]; then
+            EXPECTED_SHA="7bfa48216028a0914d8af30b3668e91f2991c0c57673a61b796a904234240e35"
+            CACHE_DIR="$HOME/.cache/tsubunova"
+            ZIP_PATH="$CACHE_DIR/TsubuNova-Node.zip"
+            mkdir -p "$CACHE_DIR"
+            if [[ ! -f "$ZIP_PATH" ]] || [[ "$(sha256sum "$ZIP_PATH" | awk '{print $1}')" != "$EXPECTED_SHA" ]]; then
+              curl -fsSL --retry 4 --retry-delay 2 "https://github.com/HarukiExplorer/TsubuNova/releases/download/v5.0.1/TsubuNova-Node.zip" -o "$ZIP_PATH"
+            fi
+            ACTUAL_SHA="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
+            if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
+              echo "::error::TsubuNova-Node.zip SHA256 mismatch" | tee -a "$LOG"
+              exit 1
+            fi
+            TSUBU_DIR="$(cygpath -m "$RUNNER_TEMP/tsubunova-v5.0.1")"
+            rm -rf "$TSUBU_DIR"
+            mkdir -p "$TSUBU_DIR"
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q -o "$ZIP_PATH" -d "$TSUBU_DIR"
+            else
+              powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$ZIP_PATH")' -DestinationPath '$(cygpath -w "$TSUBU_DIR")' -Force"
+            fi
+            node scripts/cloud_bake_tsubunova_vfx.mjs --tsubunova-dir "$TSUBU_DIR" >> "$LOG" 2>&1
+            echo "Cloud Bake TsubuNova Flipbook VFX: passed"
+          fi
+
+      - name: Cloud Build Guest QJBC/PAK
+        id: build_guest
+        timeout-minutes: 6
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        run: |
+          set -euo pipefail
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/prep-win.log")"
+          npm run build >> "$LOG" 2>&1
+          echo "npm run build: passed"
+
+      - name: Encrypt & Upload Guest Bundle
+        if: steps.src.outputs.sha != ''
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(cygpath -m "$RUNNER_TEMP/work/EndlessInvok")"
+          ENC_OUT="$(cygpath -m "$RUNNER_TEMP/acc-guest-enc/acceptance-guest.enc")"
+          mkdir -p "$WORK_DIR/artifacts" "$WORK_DIR/build/pocket"
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$ENC_OUT" "$WORK_DIR" build/pocket artifacts
+
+      - name: Upload Encrypted Guest Artifact
+        if: steps.src.outputs.sha != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-guest-enc
+          path: ${{ runner.temp }}/acc-guest-enc/acceptance-guest.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/acc-guest-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
+
+  acceptance-linux-x64:
+    name: Acceptance [linux-x64] Pocket Probe + 36-Screen Flutter FFI Visual & Perf (Ubuntu)
+    needs: [prepare-guest-bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    continue-on-error: true
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install Python Pillow, NumPy & Zero-Tofu NotoSansCJK Fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-numpy python3-pil fonts-noto-cjk fonts-noto-core fonts-dejavu-core fonts-noto-color-emoji python3-fonttools fonts-droid-fallback
+          sudo apt-get install -y -qq fonts-symbola || true
+          sudo fc-cache -fv >/dev/null 2>&1 || true
+          sudo mkdir -p /Library/Fonts
+          python3 - << 'PY'
+          import os, shutil
+          from fontTools.ttLib import TTCollection
+          candidates = [
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+          ]
+          out_path = "/tmp/ArialUnicodeNotoSC.ttf"
+          extracted = False
+          for ttc_path in candidates:
+              if os.path.isfile(ttc_path):
+                  ttc = TTCollection(ttc_path)
+                  sc_idx = 2 if len(ttc.fonts) > 2 else 0
+                  for idx, f in enumerate(ttc.fonts):
+                      names = " ".join(str(r) for r in f["name"].names if r.nameID in (1, 4, 6))
+                      if "Noto Sans CJK SC" in names or "NotoSansCJKsc" in names:
+                          sc_idx = idx
+                          break
+                  ttc.fonts[sc_idx].save(out_path)
+                  extracted = True
+                  break
+          if not extracted:
+              shutil.copyfile("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", out_path)
+          PY
+          sudo cp -f /tmp/ArialUnicodeNotoSC.ttf "/Library/Fonts/Arial Unicode.ttf"
+          rm -f /tmp/ArialUnicodeNotoSC.ttf
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: acceptance-guest-enc
+          path: ${{ runner.temp }}/acc-guest-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          TARGET_REF: ${{ needs.prepare-guest-bundle.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/plat-out/screenshots"
+          LOG="$RUNNER_TEMP/ci-logs/linux.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "${TARGET_REF:-main}" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "${TARGET_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/acc-guest-enc/acceptance-guest.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+
+      - name: Run Linux Pocket Probe & 36-Screen Flutter FFI Visual/Perf Acceptance
+        id: run_linux
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date +%s)"
+          LOG="$RUNNER_TEMP/ci-logs/linux.log"
+          OUT="$RUNNER_TEMP/plat-out"
+          SHOTS="$OUT/screenshots"
+          PERF_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/perf-audit"
+          GATE_OUT="$RUNNER_TEMP/work/EndlessInvok/artifacts/visual-gate"
+          mkdir -p "$SHOTS" "$PERF_OUT" "$GATE_OUT"
+
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+
+          PROBE_RC=0
+          if [[ -f scripts/run_pocket_acceptance.mjs ]]; then
+            SHANHAI_ACCEPTANCE_OUT="$OUT" node scripts/run_pocket_acceptance.mjs --platform linux-x64 >> "$LOG" 2>&1 || PROBE_RC=$?
+          fi
+
+          VISUAL_RC=0
+          PERF_RC=0
+          READ_RC=0
+          NATIVE_LIB="$RUNNER_TEMP/work/FPKit/pocket/sdk/packages/pocket_flutter/linux/lib/libpocket_flutter.so"
+          pushd flutter >/dev/null
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1 || VISUAL_RC=$?
+          if [[ "$VISUAL_RC" -eq 0 ]]; then
+            if [[ -f test/full_app_all_screens_visual_audit_test.dart ]]; then
+              POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+              SHANHAI_REQUIRE_NATIVE_LIB=1 \
+              SHANHAI_ALL_SCREENS_DIR="$SHOTS" \
+              SHANHAI_SIM_SHOTS_DIR="$SHOTS" \
+              flutter test --no-pub test/full_app_all_screens_visual_audit_test.dart >> "$LOG" 2>&1 || VISUAL_RC=$?
+            else
+              POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+              SHANHAI_REQUIRE_NATIVE_LIB=1 \
+              SHANHAI_SIM_SHOTS_DIR="$SHOTS" \
+              flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1 || VISUAL_RC=$?
+            fi
+            if [[ -f test/full_app_all_screens_perf_audit_test.dart ]]; then
+              POCKET_NATIVE_LIBRARY="$NATIVE_LIB" \
+              SHANHAI_REQUIRE_NATIVE_LIB=1 \
+              SHANHAI_PERF_AUDIT_DIR="$PERF_OUT" \
+              flutter test --no-pub test/full_app_all_screens_perf_audit_test.dart >> "$LOG" 2>&1 || PERF_RC=$?
+            fi
+          fi
+          popd >/dev/null
+
+          if [[ -f scripts/analyze_full_app_perf_report.py && -f "$PERF_OUT/raw_36_screens_perf.json" ]]; then
+            python3 scripts/analyze_full_app_perf_report.py --perf-dir "$PERF_OUT" --out-dir "$PERF_OUT" --report-only >> "$LOG" 2>&1 || true
+          fi
+          if [[ -f scripts/audit_ui_readability_gate.py ]]; then
+            python3 scripts/audit_ui_readability_gate.py --flutter-shots "$SHOTS" --out-dir "$GATE_OUT" >> "$LOG" 2>&1 || READ_RC=$?
+          fi
+
+          for f in "$PERF_OUT/full_app_perf_report.json" "$PERF_OUT/raw_36_screens_perf.json" "$GATE_OUT/ui_readability_audit_report.json" "$SHOTS/benchmark_summary.json"; do
+            [[ -f "$f" ]] && cp -f "$f" "$OUT/"
+          done
+          for cand in "artifacts/acceptance-manifest.json" "artifacts/pocket-acceptance/acceptance-manifest.json"; do
+            [[ -f "$cand" ]] && cp -f "$cand" "$OUT/acceptance-manifest.json"
+          done
+
+          END_TS="$(date +%s)"
+          DUR="$((END_TS - START_TS))"
+          STATUS="pass"
+          REASON="Linux 无头 Flutter FFI 36 屏视觉与性能验收完成"
+          if [[ "$PROBE_RC" -ne 0 || "$VISUAL_RC" -ne 0 ]]; then
+            STATUS="fail"
+            REASON="probe_rc=${PROBE_RC}, visual_rc=${VISUAL_RC}, perf_rc=${PERF_RC}, readability_rc=${READ_RC}"
+          elif [[ "$PERF_RC" -ne 0 || "$READ_RC" -ne 0 ]]; then
+            STATUS="warn"
+            REASON="visual 通过，perf_rc=${PERF_RC}, readability_rc=${READ_RC}"
+          fi
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          python3 - "$OUT/platform-result.json" "$STATUS" "$REASON" "$DUR" "$RUN_URL" << 'PY'
+          import json, sys
+          out_path, status, reason, dur, run_url = sys.argv[1:6]
+          payload = {
+              "platform": "linux-x64",
+              "status": status,
+              "executionMode": "headless-ffi-software-raster",
+              "executionModeLabel": "Ubuntu 24.04 无头 Flutter FFI + Pocket QuickJS（软件光栅）",
+              "isRealGpu": False,
+              "gpuNotice": "Ubuntu 云端 Runner 无真机 GPU，采用软件光栅渲染与 libpocket_flutter.so 无头 FFI",
+              "reason": reason,
+              "durationSec": float(dur),
+              "runUrl": run_url,
+          }
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, ensure_ascii=False, indent=2)
+          PY
+
+      - name: Encrypt & Upload Linux Acceptance Artifacts
+        if: always()
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc"
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$RUNNER_TEMP/plat-enc/acceptance-linux-x64.enc" "$RUNNER_TEMP/plat-out" .
+
+      - name: Upload Encrypted Linux Artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-linux-x64-enc
+          path: ${{ runner.temp }}/plat-enc/acceptance-linux-x64.enc
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/acc-guest-enc" "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc" "$RUNNER_TEMP/id_ed25519"
+
+  acceptance-android:
+    name: Acceptance [android] APK Build + Pocket Native .so & Host Verify (Ubuntu)
+    needs: [prepare-guest-bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: acceptance-guest-enc
+          path: ${{ runner.temp }}/acc-guest-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          TARGET_REF: ${{ needs.prepare-guest-bundle.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/plat-out/screenshots"
+          LOG="$RUNNER_TEMP/ci-logs/android.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "${TARGET_REF:-main}" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "${TARGET_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/acc-guest-enc/acceptance-guest.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+
+      - name: Cache Gradle Artifacts
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: endlessinvok-acc-gradle-${{ runner.os }}-${{ hashFiles('**/gradle-wrapper.properties', '**/build.gradle.kts') }}
+          restore-keys: |
+            endlessinvok-acc-gradle-${{ runner.os }}-
+
+      - name: Build Android APK & Verify Pocket Native Host
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date +%s)"
+          LOG="$RUNNER_TEMP/ci-logs/android.log"
+          OUT="$RUNNER_TEMP/plat-out"
+          mkdir -p "$OUT/screenshots" "$HOME/.gradle/init.d"
+
+          cat > "$HOME/.gradle/init.d/maven-central-mirror.gradle" <<'EOF_MIRROR'
+          def mirrorUri = java.net.URI.create("https://maven-central.storage-download.googleapis.com/maven2/")
+          def rewriteRepo = { repo ->
+              if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                  def raw = repo.url?.toString() ?: ""
+                  if (raw.startsWith("https://repo.maven.apache.org/maven2") || raw.startsWith("https://repo1.maven.org/maven2")) {
+                      repo.setUrl(mirrorUri)
+                  }
+              }
+          }
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories.all(rewriteRepo)
+              if (settings.hasProperty("dependencyResolutionManagement")) {
+                  settings.dependencyResolutionManagement.repositories.all(rewriteRepo)
+              }
+          }
+          allprojects { project ->
+              project.buildscript.repositories.all(rewriteRepo)
+              project.repositories.all(rewriteRepo)
+          }
+          EOF_MIRROR
+
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1 || true
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+
+          HOST_TEST_RC=0
+          APK_RC=0
+          SO_FOUND=0
+          pushd flutter >/dev/null
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1 || HOST_TEST_RC=$?
+          if [[ "$HOST_TEST_RC" -eq 0 ]]; then
+            flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1 || HOST_TEST_RC=$?
+            flutter build apk --debug --target-platform android-arm64 >> "$LOG" 2>&1 || APK_RC=$?
+          else
+            APK_RC=$HOST_TEST_RC
+          fi
+          popd >/dev/null
+
+          APK_PATH="flutter/build/app/outputs/flutter-apk/app-debug.apk"
+          if [[ -f "$APK_PATH" ]]; then
+            if unzip -l "$APK_PATH" | grep -q "libpocket"; then
+              SO_FOUND=1
+            fi
+          fi
+
+          END_TS="$(date +%s)"
+          DUR="$((END_TS - START_TS))"
+          STATUS="pass"
+          REASON="Android arm64 APK 构建、libpocket 原生库打包与宿主单测通过"
+          if [[ "$HOST_TEST_RC" -ne 0 || "$APK_RC" -ne 0 || "$SO_FOUND" -ne 1 ]]; then
+            STATUS="fail"
+            REASON="host_test_rc=${HOST_TEST_RC}, apk_rc=${APK_RC}, libpocket_in_apk=${SO_FOUND}"
+          fi
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          python3 - "$OUT/platform-result.json" "$STATUS" "$REASON" "$DUR" "$RUN_URL" << 'PY'
+          import json, sys
+          out_path, status, reason, dur, run_url = sys.argv[1:6]
+          payload = {
+              "platform": "android",
+              "status": status,
+              "executionMode": "apk-build-and-host-verify",
+              "executionModeLabel": "Android arm64 APK 构建 + Pocket 原生 .so 打包校验 + Flutter 宿主单测",
+              "isRealGpu": False,
+              "gpuNotice": "云端 Ubuntu Runner 验证 APK 构建与原生库打包（未启用真机 GPU 渲染，无假截图）",
+              "reason": reason,
+              "durationSec": float(dur),
+              "runUrl": run_url,
+          }
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, ensure_ascii=False, indent=2)
+          PY
+
+      - name: Encrypt & Upload Android Acceptance Artifacts
+        if: always()
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc"
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$RUNNER_TEMP/plat-enc/acceptance-android.enc" "$RUNNER_TEMP/plat-out" .
+
+      - name: Upload Encrypted Android Artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-android-enc
+          path: ${{ runner.temp }}/plat-enc/acceptance-android.enc
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/acc-guest-enc" "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc" "$RUNNER_TEMP/id_ed25519"
+
+  acceptance-macos-arm64:
+    name: Acceptance [macos-arm64] Native/FFI Desktop + Pocket Probe (macOS 26)
+    needs: [prepare-guest-bundle]
+    runs-on: macos-26
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: acceptance-guest-enc
+          path: ${{ runner.temp }}/acc-guest-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          TARGET_REF: ${{ needs.prepare-guest-bundle.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/plat-out/screenshots"
+          LOG="$RUNNER_TEMP/ci-logs/macos.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "${TARGET_REF:-main}" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "${TARGET_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/acc-guest-enc/acceptance-guest.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+
+      - name: Install Pocket Standalone SDK (darwin-arm64) & Run macOS Acceptance
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date +%s)"
+          LOG="$RUNNER_TEMP/ci-logs/macos.log"
+          OUT="$RUNNER_TEMP/plat-out"
+          SHOTS="$OUT/screenshots"
+          mkdir -p "$SHOTS"
+
+          SDK_DIR="$RUNNER_TEMP/pocket-sdk"
+          SDK_OK=0
+          if curl -fsSL --retry 3 --retry-delay 2 https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$RUNNER_TEMP/install_studio.mjs" \
+            && node "$RUNNER_TEMP/install_studio.mjs" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1; then
+            SDK_OK=1
+            export POCKET_SDK_ROOT="$SDK_DIR"
+          fi
+
+          PROBE_RC=0
+          if [[ "$SDK_OK" -eq 1 ]]; then
+            if [[ -f scripts/run_pocket_acceptance.mjs ]]; then
+              SHANHAI_ACCEPTANCE_OUT="$OUT" node scripts/run_pocket_acceptance.mjs --platform macos-arm64 >> "$LOG" 2>&1 || PROBE_RC=$?
+            else
+              npm run test:e2e:pocket >> "$LOG" 2>&1 || PROBE_RC=$?
+            fi
+            for d in artifacts/pocket-e2e-shots artifacts/pocket-acceptance/screenshots; do
+              if [[ -d "$d" ]]; then
+                cp -f "$d"/*.png "$SHOTS/" 2>/dev/null || true
+              fi
+            done
+          fi
+
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+
+          FLUTTER_RC=0
+          DYLIB="$(find "$RUNNER_TEMP/work/FPKit/pocket/sdk" -name 'libpocket_flutter.dylib' 2>/dev/null | head -n 1 || true)"
+          pushd flutter >/dev/null
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1 || FLUTTER_RC=$?
+          if [[ "$FLUTTER_RC" -eq 0 ]]; then
+            flutter test --no-pub test/ota_config_and_host_test.dart >> "$LOG" 2>&1 || FLUTTER_RC=$?
+            if [[ -n "$DYLIB" && -f "$DYLIB" ]]; then
+              POCKET_NATIVE_LIBRARY="$DYLIB" \
+              SHANHAI_REQUIRE_NATIVE_LIB=1 \
+              SHANHAI_SIM_SHOTS_DIR="$SHOTS" \
+              flutter test --no-pub test/mobile_simulator_visual_fps_test.dart >> "$LOG" 2>&1 || FLUTTER_RC=$?
+            fi
+          fi
+          popd >/dev/null
+
+          for cand in "artifacts/acceptance-manifest.json" "artifacts/pocket-acceptance/acceptance-manifest.json" "$SHOTS/benchmark_summary.json"; do
+            [[ -f "$cand" ]] && cp -f "$cand" "$OUT/"
+          done
+
+          END_TS="$(date +%s)"
+          DUR="$((END_TS - START_TS))"
+          STATUS="pass"
+          REASON="macOS arm64 Pocket Probe 与 Flutter 宿主验证通过"
+          if [[ "$PROBE_RC" -ne 0 || "$FLUTTER_RC" -ne 0 ]]; then
+            STATUS="fail"
+            REASON="sdk_ok=${SDK_OK}, probe_rc=${PROBE_RC}, flutter_rc=${FLUTTER_RC}"
+          elif [[ "$SDK_OK" -ne 1 ]]; then
+            STATUS="warn"
+            REASON="darwin-arm64 Pocket Standalone SDK 未安装成功，仅完成 Flutter 宿主单测"
+          fi
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          python3 - "$OUT/platform-result.json" "$STATUS" "$REASON" "$DUR" "$RUN_URL" << 'PY'
+          import json, sys
+          out_path, status, reason, dur, run_url = sys.argv[1:6]
+          payload = {
+              "platform": "macos-arm64",
+              "status": status,
+              "executionMode": "macos-arm64-ffi-desktop",
+              "executionModeLabel": "macOS 26 Apple Silicon 原生/FFI 桌面 + pocket_probe",
+              "isRealGpu": False,
+              "gpuNotice": "macOS 云端虚拟化 Runner（非真机移动端 GPU）",
+              "reason": reason,
+              "durationSec": float(dur),
+              "runUrl": run_url,
+          }
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, ensure_ascii=False, indent=2)
+          PY
+
+      - name: Encrypt & Upload macOS Acceptance Artifacts
+        if: always()
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc"
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$RUNNER_TEMP/plat-enc/acceptance-macos-arm64.enc" "$RUNNER_TEMP/plat-out" .
+
+      - name: Upload Encrypted macOS Artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-macos-arm64-enc
+          path: ${{ runner.temp }}/plat-enc/acceptance-macos-arm64.enc
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/acc-guest-enc" "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
+
+  acceptance-ios-sim:
+    name: Acceptance [ios-sim] iOS Simulator Build, C-ABI & Boot Screenshot (macOS 26)
+    needs: [prepare-guest-bundle]
+    runs-on: macos-26
+    timeout-minutes: 35
+    continue-on-error: true
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Select Xcode 26+
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ci-logs"
+          BEST_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V -r | head -n 1 || true)"
+          if [[ -n "$BEST_XCODE" && -d "$BEST_XCODE" ]]; then
+            sudo xcode-select -s "$BEST_XCODE"
+          fi
+          xcodebuild -version >> "$RUNNER_TEMP/ci-logs/ios-sim.log" 2>&1
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Setup Flutter Stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: acceptance-guest-enc
+          path: ${{ runner.temp }}/acc-guest-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          TARGET_REF: ${{ needs.prepare-guest-bundle.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/work/FPKit" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/plat-out/screenshots"
+          LOG="$RUNNER_TEMP/ci-logs/ios-sim.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_ed25519"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/work/EndlessInvok"
+            if git clone --depth=1 --branch "${TARGET_REF:-main}" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1 \
+              || git clone --depth=1 --branch "${TARGET_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1; then
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          git -C "$RUNNER_TEMP/work/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$RUNNER_TEMP/work/EndlessInvok" checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$RUNNER_TEMP/work/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$RUNNER_TEMP/acc-guest-enc/acceptance-guest.enc" "$RUNNER_TEMP/work/EndlessInvok" >>"$LOG" 2>&1
+
+      - name: Build iOS Simulator App, Verify C-ABI & Capture Cold-Boot Screenshot
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date +%s)"
+          LOG="$RUNNER_TEMP/ci-logs/ios-sim.log"
+          OUT="$RUNNER_TEMP/plat-out"
+          SHOTS="$OUT/screenshots"
+          mkdir -p "$SHOTS"
+
+          node scripts/apply_pocket_sdk_ota_overlay.mjs ../FPKit/pocket/sdk >> "$LOG" 2>&1
+          node scripts/init_mobile_keys.mjs >> "$LOG" 2>&1 || true
+          node scripts/sync_mobile_host.mjs >> "$LOG" 2>&1
+
+          BUILD_RC=0
+          SYM_OK=0
+          SIM_SHOT_OK=0
+          pushd flutter >/dev/null
+          rm -f pubspec.lock
+          flutter pub get >> "$LOG" 2>&1 || BUILD_RC=$?
+          if [[ "$BUILD_RC" -eq 0 ]]; then
+            flutter build ios --simulator --no-codesign >> "$LOG" 2>&1 || BUILD_RC=$?
+          fi
+          popd >/dev/null
+
+          APP_PATH="flutter/build/ios/iphonesimulator/Runner.app"
+          if [[ "$BUILD_RC" -eq 0 && -d "$APP_PATH" ]]; then
+            nm -gU "$APP_PATH/Runner" > "$RUNNER_TEMP/ios-sim-syms.txt" 2>/dev/null || true
+            if grep -Fq "_pocket_create" "$RUNNER_TEMP/ios-sim-syms.txt" && grep -Fq "_pocket_frame_binary" "$RUNNER_TEMP/ios-sim-syms.txt"; then
+              SYM_OK=1
+            fi
+            BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist" 2>/dev/null || echo '')"
+            SIM_UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin).get("devices",{}); c=[x["udid"] for r,arr in d.items() if "iOS" in r for x in arr if x.get("isAvailable") and "iPhone" in x.get("name","")]; print(c[0] if c else "")' 2>/dev/null || echo '')"
+            if [[ -n "$SIM_UDID" && -n "$BUNDLE_ID" ]]; then
+              xcrun simctl boot "$SIM_UDID" >> "$LOG" 2>&1 || true
+              xcrun simctl bootstatus "$SIM_UDID" -b >> "$LOG" 2>&1 || true
+              if xcrun simctl install "$SIM_UDID" "$APP_PATH" >> "$LOG" 2>&1; then
+                xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" >> "$LOG" 2>&1 || true
+                sleep 8
+                if xcrun simctl io "$SIM_UDID" screenshot "$SHOTS/s01_ios_sim.png" >> "$LOG" 2>&1 && [[ -s "$SHOTS/s01_ios_sim.png" ]]; then
+                  SIM_SHOT_OK=1
+                fi
+              fi
+              xcrun simctl shutdown "$SIM_UDID" >> "$LOG" 2>&1 || true
+            fi
+          fi
+
+          END_TS="$(date +%s)"
+          DUR="$((END_TS - START_TS))"
+          STATUS="pass"
+          REASON="iOS Simulator 构建、Pocket C-ABI 符号与首屏启动截屏通过"
+          if [[ "$BUILD_RC" -ne 0 || "$SYM_OK" -ne 1 ]]; then
+            STATUS="fail"
+            REASON="build_rc=${BUILD_RC}, pocket_cabi_ok=${SYM_OK}, sim_shot_ok=${SIM_SHOT_OK}"
+          elif [[ "$SIM_SHOT_OK" -ne 1 ]]; then
+            STATUS="warn"
+            REASON="iOS Simulator 构建与 C-ABI 通过，但云端 Simulator 截屏未产出（无假截图）"
+          fi
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          python3 - "$OUT/platform-result.json" "$STATUS" "$REASON" "$DUR" "$RUN_URL" << 'PY'
+          import json, sys
+          out_path, status, reason, dur, run_url = sys.argv[1:6]
+          payload = {
+              "platform": "ios-sim",
+              "status": status,
+              "executionMode": "ios-simulator-software-metal",
+              "executionModeLabel": "Xcode 26 iOS Simulator 构建 + C-ABI 校验 + 冷启截屏",
+              "isRealGpu": False,
+              "gpuNotice": "iOS Simulator 渲染模式（非 iPhone 真机 GPU）",
+              "reason": reason,
+              "durationSec": float(dur),
+              "runUrl": run_url,
+          }
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, ensure_ascii=False, indent=2)
+          PY
+
+      - name: Encrypt & Upload iOS Sim Acceptance Artifacts
+        if: always()
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc"
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$RUNNER_TEMP/plat-enc/acceptance-ios-sim.enc" "$RUNNER_TEMP/plat-out" .
+
+      - name: Upload Encrypted iOS Sim Artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-ios-sim-enc
+          path: ${{ runner.temp }}/plat-enc/acceptance-ios-sim.enc
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/acc-guest-enc" "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc" "$RUNNER_TEMP/ios-sim-syms.txt" "$RUNNER_TEMP/id_ed25519"
+
+  acceptance-windows-x64:
+    name: Acceptance [windows-x64] Pocket Probe E2E & FFI Capability Audit (Windows)
+    needs: [prepare-guest-bundle]
+    runs-on: windows-2022
+    timeout-minutes: 22
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Download Encrypted Guest Bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: acceptance-guest-enc
+          path: ${{ runner.temp }}/acc-guest-enc
+
+      - name: Checkout Private Source, Open SDK & Decrypt Guest Bundle
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+          TARGET_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          TARGET_REF: ${{ needs.prepare-guest-bundle.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          WORK_ROOT="$(cygpath -m "$RUNNER_TEMP/work")"
+          LOG_DIR="$(cygpath -m "$RUNNER_TEMP/ci-logs")"
+          OUT_DIR="$(cygpath -m "$RUNNER_TEMP/plat-out")"
+          KEY_PATH="$(cygpath -m "$RUNNER_TEMP/id_ed25519")"
+          mkdir -p "$WORK_ROOT/FPKit" "$LOG_DIR" "$OUT_DIR/screenshots"
+          LOG="$LOG_DIR/win.log"
+          printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" | tr -d '\r' > "$KEY_PATH"
+          chmod 600 "$KEY_PATH" || true
+          export GIT_SSH_COMMAND="ssh -i \"$KEY_PATH\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3 4; do
+            rm -rf "$WORK_ROOT/EndlessInvok"
+            if git -c core.autocrlf=false clone --depth=1 --branch "${TARGET_REF:-main}" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1 \
+              || git -c core.autocrlf=false clone --depth=1 --branch "${TARGET_REF:-main}" git@github.com:CodeEagle/EndlessInvok.git "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1; then
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          git -C "$WORK_ROOT/EndlessInvok" fetch --depth=1 origin "$TARGET_SHA" >>"$LOG" 2>&1
+          git -C "$WORK_ROOT/EndlessInvok" -c core.autocrlf=false checkout --detach "$TARGET_SHA" >>"$LOG" 2>&1
+          git clone --depth=1 https://github.com/PocketFlutter/pocket-open-sdk.git "$WORK_ROOT/FPKit/pocket" >>"$LOG" 2>&1
+          node ci-repo/scripts/ci_crypto_pack.mjs unpack "$(cygpath -m "$RUNNER_TEMP/acc-guest-enc/acceptance-guest.enc")" "$WORK_ROOT/EndlessInvok" >>"$LOG" 2>&1
+
+      - name: Install Pocket Standalone SDK (win32-x64)
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="$(cygpath -m "$RUNNER_TEMP/pocket-sdk")"
+          INST_MJS="$(cygpath -m "$RUNNER_TEMP/install_studio.mjs")"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/win.log")"
+          for attempt in 1 2 3 4; do
+            rm -rf "$RUNNER_TEMP/pocket-sdk"
+            if curl -fsSL --retry 4 --retry-all-errors --retry-delay 2 https://raw.githubusercontent.com/PocketFlutter/pocket-releases/main/scripts/install_studio.mjs -o "$INST_MJS" \
+              && node "$INST_MJS" --dir="$SDK_DIR" --no-start >> "$LOG" 2>&1; then
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "POCKET_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Run Windows Pocket Probe Acceptance & Check Flutter FFI DLL Capability
+        working-directory: ${{ runner.temp }}/work/EndlessInvok
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          START_TS="$(date +%s)"
+          LOG="$(cygpath -m "$RUNNER_TEMP/ci-logs/win.log")"
+          OUT="$(cygpath -m "$RUNNER_TEMP/plat-out")"
+          SHOTS="$OUT/screenshots"
+          mkdir -p "$SHOTS"
+
+          PROBE_RC=0
+          if [[ -f scripts/run_pocket_acceptance.mjs ]]; then
+            SHANHAI_ACCEPTANCE_OUT="$OUT" node scripts/run_pocket_acceptance.mjs --platform windows-x64 >> "$LOG" 2>&1 || PROBE_RC=$?
+          else
+            npm run test:e2e:pocket >> "$LOG" 2>&1 || PROBE_RC=$?
+          fi
+
+          for d in artifacts/pocket-e2e-shots artifacts/pocket-acceptance/screenshots; do
+            if [[ -d "$d" ]]; then
+              cp -f "$d"/*.png "$SHOTS/" 2>/dev/null || true
+            fi
+          done
+          for cand in "artifacts/acceptance-manifest.json" "artifacts/pocket-acceptance/acceptance-manifest.json"; do
+            [[ -f "$cand" ]] && cp -f "$cand" "$OUT/acceptance-manifest.json"
+          done
+
+          WIN_DLL="$(find "$(cygpath -m "$RUNNER_TEMP/work/FPKit/pocket/sdk")" -iname '*pocket_flutter*.dll' 2>/dev/null | head -n 1 || true)"
+          END_TS="$(date +%s)"
+          DUR="$((END_TS - START_TS))"
+
+          STATUS="pass"
+          REASON="Windows x64 pocket_probe 验收通过"
+          MODE_LABEL="Windows x64 Pocket Standalone SDK + pocket_probe"
+          if [[ "$PROBE_RC" -ne 0 ]]; then
+            STATUS="fail"
+            REASON="Windows pocket_probe 失败 (rc=${PROBE_RC})"
+          elif [[ -z "$WIN_DLL" ]]; then
+            STATUS="warn"
+            MODE_LABEL="Windows x64 Pocket Probe（Flutter 桌面 FFI DLL 未随 open-sdk 提供）"
+            REASON="pocket_probe 全链路通过；pocket-open-sdk 未内置 Windows pocket_flutter.dll，已如实标注，未假绿"
+          fi
+
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          OUT_JSON="$OUT/platform-result.json" \
+          P_STATUS="$STATUS" \
+          P_MODE_LABEL="$MODE_LABEL" \
+          P_REASON="$REASON" \
+          P_DUR="$DUR" \
+          P_RUN_URL="$RUN_URL" \
+          node -e '
+            const fs = require("node:fs");
+            const payload = {
+              platform: "windows-x64",
+              status: process.env.P_STATUS,
+              executionMode: "pocket-probe-win32-x64",
+              executionModeLabel: process.env.P_MODE_LABEL,
+              isRealGpu: false,
+              gpuNotice: "Windows 云端运行 Pocket QuickJS pocket_probe（无真机 GPU；Flutter FFI 支持状态已实测标注）",
+              reason: process.env.P_REASON,
+              durationSec: Number(process.env.P_DUR || 0),
+              runUrl: process.env.P_RUN_URL,
+            };
+            fs.writeFileSync(process.env.OUT_JSON, JSON.stringify(payload, null, 2) + "\n", "utf8");
+          '
+
+      - name: Encrypt & Upload Windows Acceptance Artifacts
+        if: always()
+        env:
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          OUT="$(cygpath -m "$RUNNER_TEMP/plat-out")"
+          ENC="$(cygpath -m "$RUNNER_TEMP/plat-enc/acceptance-windows-x64.enc")"
+          mkdir -p "$OUT" "$(cygpath -m "$RUNNER_TEMP/plat-enc")"
+          node ci-repo/scripts/ci_crypto_pack.mjs pack "$ENC" "$OUT" .
+
+      - name: Upload Encrypted Windows Artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-windows-x64-enc
+          path: ${{ runner.temp }}/plat-enc/acceptance-windows-x64.enc
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/work" "$RUNNER_TEMP/ci-logs" "$RUNNER_TEMP/acc-guest-enc" "$RUNNER_TEMP/plat-out" "$RUNNER_TEMP/plat-enc" "$RUNNER_TEMP/pocket-sdk" "$RUNNER_TEMP/install_studio.mjs" "$RUNNER_TEMP/id_ed25519"
+
+  aggregate-and-publish-dashboard:
+    name: Aggregate Multi-Platform Acceptance & Publish gh-pages Dashboard (Zero-Leak)
+    needs:
+      - prepare-guest-bundle
+      - acceptance-linux-x64
+      - acceptance-android
+      - acceptance-macos-arm64
+      - acceptance-ios-sim
+      - acceptance-windows-x64
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Public CI Repo
+        uses: actions/checkout@v5
+        with:
+          path: ci-repo
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Download All Encrypted Platform Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: acceptance-*-enc
+          path: ${{ runner.temp }}/downloaded-enc
+
+      - name: Unpack Platform Bundles & Fetch Existing CI Gate Status Branches
+        env:
+          ENDLESSINVOK_SOURCE_SSH_KEY: ${{ secrets.ENDLESSINVOK_SOURCE_SSH_KEY }}
+          ENDLESSINVOK_RELEASES_SSH_KEY: ${{ secrets.ENDLESSINVOK_RELEASES_SSH_KEY }}
+          ENDLESSINVOK_CI_ARTIFACT_KEY: ${{ secrets.ENDLESSINVOK_CI_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh "$RUNNER_TEMP/acc-inputs" "$RUNNER_TEMP/ci-statuses" "$RUNNER_TEMP/prev-pages"
+
+          for plat in linux-x64 android macos-arm64 ios-sim windows-x64; do
+            ENC_FILE="$RUNNER_TEMP/downloaded-enc/acceptance-${plat}-enc/acceptance-${plat}.enc"
+            if [[ -f "$ENC_FILE" ]]; then
+              mkdir -p "$RUNNER_TEMP/acc-inputs/$plat"
+              node ci-repo/scripts/ci_crypto_pack.mjs unpack "$ENC_FILE" "$RUNNER_TEMP/acc-inputs/$plat" || true
+            fi
+          done
+
+          if [[ -n "${ENDLESSINVOK_SOURCE_SSH_KEY:-}" ]]; then
+            printf '%s\n' "$ENDLESSINVOK_SOURCE_SSH_KEY" > "$RUNNER_TEMP/id_source_ed25519"
+            chmod 600 "$RUNNER_TEMP/id_source_ed25519"
+            export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_source_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+            for branch in ci-ui-audit-status ci-perf-audit-status ci-e2e-status ci-synthesis-qa ci-vfx-audit ci-release-ota; do
+              DEST="$RUNNER_TEMP/ci-statuses/$branch"
+              git clone --depth=1 --branch "$branch" ssh://git@ssh.github.com:443/CodeEagle/EndlessInvok.git "$DEST" >/dev/null 2>&1 \
+                || git clone --depth=1 --branch "$branch" git@github.com:CodeEagle/EndlessInvok.git "$DEST" >/dev/null 2>&1 \
+                || true
+              rm -rf "$DEST/.git"
+            done
+          fi
+
+          if [[ -n "${ENDLESSINVOK_RELEASES_SSH_KEY:-}" ]]; then
+            printf '%s\n' "$ENDLESSINVOK_RELEASES_SSH_KEY" > "$RUNNER_TEMP/id_releases_ed25519"
+            chmod 600 "$RUNNER_TEMP/id_releases_ed25519"
+            export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_releases_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+            git clone --depth=1 --branch gh-pages ssh://git@ssh.github.com:443/CodeEagle/endlessinvok-releases.git "$RUNNER_TEMP/prev-pages/repo" >/dev/null 2>&1 \
+              || git clone --depth=1 --branch gh-pages git@github.com:CodeEagle/endlessinvok-releases.git "$RUNNER_TEMP/prev-pages/repo" >/dev/null 2>&1 \
+              || true
+          fi
+
+      - name: Build Zero-Leak Static Acceptance Dashboard & Verify Security Gate
+        env:
+          SOURCE_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          SOURCE_REF: ${{ needs.prepare-guest-bundle.outputs.source_ref }}
+          OTA_VERSION: ${{ needs.prepare-guest-bundle.outputs.ota_version }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          OUT_SITE="$RUNNER_TEMP/gh-pages-site"
+          rm -rf "$OUT_SITE"
+          HIST_ARG=()
+          if [[ -f "$RUNNER_TEMP/prev-pages/repo/data/history.json" ]]; then
+            HIST_ARG=(--history-file "$RUNNER_TEMP/prev-pages/repo/data/history.json")
+          fi
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          python3 ci-repo/scripts/build_acceptance_dashboard.py \
+            --inputs-dir "$RUNNER_TEMP/acc-inputs" \
+            --ci-statuses-dir "$RUNNER_TEMP/ci-statuses" \
+            --out-dir "$OUT_SITE" \
+            --source-sha "${SOURCE_SHA:-unknown}" \
+            --source-ref "${SOURCE_REF:-main}" \
+            --ota-version "${OTA_VERSION:-}" \
+            --run-id "${RUN_ID}" \
+            --run-url "${RUN_URL}" \
+            "${HIST_ARG[@]}"
+          python3 ci-repo/scripts/build_acceptance_dashboard.py --verify-zero-leak "$OUT_SITE"
+
+      - name: Publish Static Dashboard to CodeEagle/endlessinvok-releases (gh-pages)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_gh_pages != false }}
+        env:
+          ENDLESSINVOK_RELEASES_SSH_KEY: ${{ secrets.ENDLESSINVOK_RELEASES_SSH_KEY }}
+          SOURCE_SHA: ${{ needs.prepare-guest-bundle.outputs.sha }}
+          OTA_VERSION: ${{ needs.prepare-guest-bundle.outputs.ota_version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENDLESSINVOK_RELEASES_SSH_KEY:-}" ]]; then
+            echo "::error::Missing ENDLESSINVOK_RELEASES_SSH_KEY secret for gh-pages publish"
+            exit 1
+          fi
+          printf '%s\n' "$ENDLESSINVOK_RELEASES_SSH_KEY" > "$RUNNER_TEMP/id_releases_ed25519"
+          chmod 600 "$RUNNER_TEMP/id_releases_ed25519"
+          cd "$RUNNER_TEMP/gh-pages-site"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          SHORT_SHA="${SOURCE_SHA:0:7}"
+          git commit -q -m "docs(acceptance): publish dashboard ${OTA_VERSION:-dev} (${SHORT_SHA:-unknown})"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/id_releases_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+          for attempt in 1 2 3; do
+            if git push -f ssh://git@ssh.github.com:443/CodeEagle/endlessinvok-releases.git HEAD:refs/heads/gh-pages \
+              || git push -f git@github.com:CodeEagle/endlessinvok-releases.git HEAD:refs/heads/gh-pages; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 4
+          done
+          echo "Published zero-leak Acceptance Dashboard to CodeEagle/endlessinvok-releases@gh-pages"
+
+      - name: Write GitHub Step Summary
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/gh-pages-site/data/acceptance-summary.json" << 'PY' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          import json, os, sys
+          p = sys.argv[1]
+          if not os.path.isfile(p):
+              print("## EndlessInvok Acceptance Matrix\n\nSummary JSON not generated.")
+              sys.exit(0)
+          d = json.load(open(p, encoding="utf-8"))
+          ov = d["overview"]
+          print(f"## EndlessInvok 全平台验收矩阵汇总 ({ov['otaVersion']} · `{ov['shortSha']}`)")
+          print("")
+          print(f"- **总状态**: `{ov['overallStatus']}` | **综合通过率**: `{ov['overallPassRate']}%` | **脱敏截图**: `{ov['totalScreenshots']}` 张")
+          print("")
+          print("| 平台 | 状态 | 运行模式 | 屏幕数 | 截图数 | 冷切 P95 | 说明 |")
+          print("| :--- | :---: | :--- | :---: | :---: | :---: | :--- |")
+          for plat in d["platforms"]:
+              s = plat["summary"]
+              p95 = f"{s['coldSwitchP95Ms']}ms" if s["coldSwitchP95Ms"] is not None else "—"
+              print(f"| {plat['label']} | `{plat['status']}` | {plat['executionModeLabel']} | {s['totalScreens']} | {s['screenshotCount']} | {p95} | {plat.get('reason') or plat.get('gpuNotice')} |")
+          PY
+
+      - name: Cleanup Private Workspace & Keys
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/downloaded-enc" "$RUNNER_TEMP/acc-inputs" "$RUNNER_TEMP/ci-statuses" "$RUNNER_TEMP/prev-pages" "$RUNNER_TEMP/gh-pages-site" "$RUNNER_TEMP/id_source_ed25519" "$RUNNER_TEMP/id_releases_ed25519"
