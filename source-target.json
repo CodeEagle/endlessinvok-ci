@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "last_released_sha": "b1a2d4b53dacd769f9fef62f04ff441a3f97630c",
-  "last_release_tag": "v1.2.0-b252",
-  "updated_at": "2026-12-28T18:36:06.366Z",
+  "last_released_sha": "bfe816648ec00493e5fa0d9b4271a47d4b2f5f36",
+  "last_release_tag": "v1.2.0-b253",
+  "updated_at": "2026-12-28T18:39:19.732Z",
   "triggered_at": "2026-12-28T07:01:29Z",
   "note": "main 7c7f1273: W14-H1 (lock QuickJS P95=44.87ms <95ms/32ms gate, probePipe <=10.5u/2.5ms slice guard, maxTotalAssetsBytes=384MiB budget calibration eliminating warning, agy_w18+w14h1 registered 289/289 green)",
-  "source_sha": "17bfc01ebc88446476ef03ce8175abbbd70af7eb"
+  "source_sha": "bfe816648ec00493e5fa0d9b4271a47d4b2f5f36"
 }
