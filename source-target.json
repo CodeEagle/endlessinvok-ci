@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "4f7c49b4ce8a9531ab80fc5cd76a391fe97e44d4",
   "last_release_tag": "v1.2.0-b286",
-  "updated_at": "2026-12-29T20:14:46.361Z",
+  "updated_at": "2026-12-29T22:57:56.093Z",
   "triggered_at": "2026-12-29T13:07:00Z",
-  "note": "main 4f7c49b4 (W-B286 A+B+C release): merge 77954f99 QingLv part preview & seam topology + 9428ffb3 parallax breath, WCAG seal & HUD scroll-latch + e63eddf2 30/60/144Hz combat invariance, anti-flicker & zero-alloc camera (296/296 PASS, 100/100 QA)",
-  "source_sha": "4f7c49b4ce8a9531ab80fc5cd76a391fe97e44d4"
+  "note": "main 835ed272 (W-B287 D+A+C release): merge 0ea34bf6 top slowest screens scroll-latch, LUT bounds & perf ratchets + bf13563f 12/12 extended parts & 10/10 campaign boss QingLv vault portraits + 8be3c97d bounty chain momentum, isolated match cache, tower tiers & F24 heal (298/298 PASS, 100/100 QA)",
+  "source_sha": "835ed272604540a8193298307fb991c075204025"
 }
