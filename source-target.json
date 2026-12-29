@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "ae7ebbc03110809e5e5c191d9ec8bb86df872e5f",
-  "last_release_tag": "v1.2.0-b285",
-  "updated_at": "2026-12-29T19:52:45.442Z",
+  "last_released_sha": "4f7c49b4ce8a9531ab80fc5cd76a391fe97e44d4",
+  "last_release_tag": "v1.2.0-b286",
+  "updated_at": "2026-12-29T20:14:46.361Z",
   "triggered_at": "2026-12-29T13:07:00Z",
   "note": "main 4f7c49b4 (W-B286 A+B+C release): merge 77954f99 QingLv part preview & seam topology + 9428ffb3 parallax breath, WCAG seal & HUD scroll-latch + e63eddf2 30/60/144Hz combat invariance, anti-flicker & zero-alloc camera (296/296 PASS, 100/100 QA)",
   "source_sha": "4f7c49b4ce8a9531ab80fc5cd76a391fe97e44d4"
