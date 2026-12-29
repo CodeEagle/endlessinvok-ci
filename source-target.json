@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "85ae84964f2985d070c8a3897cba450a7ac01247",
   "last_release_tag": "v1.2.0-b281",
-  "updated_at": "2026-12-29T09:33:59.421Z",
+  "updated_at": "2026-12-29T10:00:00.000Z",
   "triggered_at": "2026-12-29T03:59:00Z",
-  "note": "main a47c443d: integrate xlsx v3 design (QR-01~12 48/48) & s01 HD terrain/zero-labels (293/293 suites pass)",
-  "source_sha": "85ae84964f2985d070c8a3897cba450a7ac01247"
+  "note": "main eabde973: Wave 1-5 + v2 L1->L2->L3 menu hierarchy, devour-in-nurture, 0-tab evo, heavy mineral coats, steady battle HUD & 293/293 suites",
+  "source_sha": "eabde973ff6f42348b8096ba97b9c9ac4f64248a"
 }
