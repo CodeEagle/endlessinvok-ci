@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "36a5f234a8b63f4878bd5b0ff0e0bdb7dfa1ef82",
   "last_release_tag": "v1.2.0-b272",
-  "updated_at": "2026-12-29T03:56:44.318Z",
-  "triggered_at": "2026-12-28T07:01:29Z",
-  "note": "main ee58a75c: remove floating animal nameplates from s01 home roaming animation & sync E2E/boot contracts (includes W94 bd69f355 Perf36-101)",
-  "source_sha": "36a5f234a8b63f4878bd5b0ff0e0bdb7dfa1ef82"
+  "updated_at": "2026-12-29T03:59:00.000Z",
+  "triggered_at": "2026-12-29T03:59:00Z",
+  "note": "main a47c443d: integrate xlsx v3 design (QR-01~12 48/48) & s01 HD terrain/zero-labels (293/293 suites pass)",
+  "source_sha": "a47c443d0f9c94700632fc50785944c4d77b3ab9"
 }
