@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "e5d5bb24b28bf02065a18f4d1053c4128df6d812",
   "last_release_tag": "v1.2.0-b271",
-  "updated_at": "2026-12-29T03:20:34.969Z",
+  "updated_at": "2026-12-29T03:27:54.711Z",
   "triggered_at": "2026-12-28T07:01:29Z",
   "note": "main ee58a75c: remove floating animal nameplates from s01 home roaming animation & sync E2E/boot contracts (includes W94 bd69f355 Perf36-101)",
-  "source_sha": "e5d5bb24b28bf02065a18f4d1053c4128df6d812"
+  "source_sha": "36a5f234a8b63f4878bd5b0ff0e0bdb7dfa1ef82"
 }
