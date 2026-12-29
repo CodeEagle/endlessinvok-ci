@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "b296b395794182bd4d1f92c801fa1e1ebdbf79c9",
-  "last_release_tag": "v1.2.0-b277",
-  "updated_at": "2026-12-29T07:51:25.768Z",
+  "last_released_sha": "32998c2167a4567cf2b759d510207355d6f4ec38",
+  "last_release_tag": "v1.2.0-b278",
+  "updated_at": "2026-12-29T08:20:38.043Z",
   "triggered_at": "2026-12-29T03:59:00Z",
   "note": "main a47c443d: integrate xlsx v3 design (QR-01~12 48/48) & s01 HD terrain/zero-labels (293/293 suites pass)",
   "source_sha": "32998c2167a4567cf2b759d510207355d6f4ec38"
