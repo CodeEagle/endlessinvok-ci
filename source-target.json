@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "5cbd6b246800a7004dbb8f8a42c4028ebafa2f2b",
-  "last_release_tag": "v1.2.0-b284",
-  "updated_at": "2026-12-29T17:03:41.807Z",
+  "last_released_sha": "ae7ebbc03110809e5e5c191d9ec8bb86df872e5f",
+  "last_release_tag": "v1.2.0-b285",
+  "updated_at": "2026-12-29T17:25:58.222Z",
   "triggered_at": "2026-12-29T13:07:00Z",
   "note": "main 23adc005: remaster #6 dangkang torso/hooves/tail, bake W31/W32 + 20 V3 HD256 + 36 full_* portraits zero-growth SHPK, wire 18 QingLv vault icons & fix 3 CI selectors (293/293 PASS)",
   "source_sha": "ae7ebbc03110809e5e5c191d9ec8bb86df872e5f"
