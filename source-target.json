@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "last_released_sha": "99462ea9a960f3d6064642f543a32c0658240aba",
-  "last_release_tag": "v1.2.0-b265",
-  "updated_at": "2026-12-29T01:13:42.823Z",
+  "last_released_sha": "0b436efd384762c255edc0f0d591bae2da1a3dbf",
+  "last_release_tag": "v1.2.0-b266",
+  "updated_at": "2026-12-29T01:22:43.423Z",
   "triggered_at": "2026-12-28T07:01:29Z",
   "note": "main 0b436efd: 5-track 36-screen perf & s01 10s-lag P0 fixes (home-boot/hub-screens/workshop-sheets/altar-arena/codex-engine, maxPotDim=128, Perf36-100)",
-  "source_sha": "bd69f3555094871c3a70e3caa1c1f3012e133d12"
+  "source_sha": "0b436efd384762c255edc0f0d591bae2da1a3dbf"
 }
