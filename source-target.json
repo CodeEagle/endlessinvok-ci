@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "ae7ebbc03110809e5e5c191d9ec8bb86df872e5f",
   "last_release_tag": "v1.2.0-b285",
-  "updated_at": "2026-12-29T17:25:58.222Z",
+  "updated_at": "2026-12-29T19:52:45.442Z",
   "triggered_at": "2026-12-29T13:07:00Z",
-  "note": "main 23adc005: remaster #6 dangkang torso/hooves/tail, bake W31/W32 + 20 V3 HD256 + 36 full_* portraits zero-growth SHPK, wire 18 QingLv vault icons & fix 3 CI selectors (293/293 PASS)",
-  "source_sha": "ae7ebbc03110809e5e5c191d9ec8bb86df872e5f"
+  "note": "main 4f7c49b4 (W-B286 A+B+C release): merge 77954f99 QingLv part preview & seam topology + 9428ffb3 parallax breath, WCAG seal & HUD scroll-latch + e63eddf2 30/60/144Hz combat invariance, anti-flicker & zero-alloc camera (296/296 PASS, 100/100 QA)",
+  "source_sha": "4f7c49b4ce8a9531ab80fc5cd76a391fe97e44d4"
 }
