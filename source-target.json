@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "fcfc3ea1c46ee1dc6f299108b419952468865aa2",
   "last_release_tag": "v1.2.0-b287",
-  "updated_at": "2026-12-30T01:02:11.644Z",
-  "triggered_at": "2026-12-29T13:07:00Z",
-  "note": "main 275d9195 (CARBON R1 approved P0 pocket_e2e OTA rollback fix): bypass <180ms scroll-latch on open AltarTianshuCofferCard so updates.changed(canRollback=true) immediately mounts ◆ 安全回滚版本 (298/298 PASS, 117/117 Perf36, 100/100 QA)",
-  "source_sha": "275d9195bae4366ab2079feec02fe9c566995d34"
+  "updated_at": "2026-12-30T01:03:33Z",
+  "triggered_at": "2026-12-30T01:03:33Z",
+  "note": "main 11cb2673 (W-B288 full-screen Song-Qinglv 512/256 HD native monster portraits across Home stage, thumbs, AllBeastsGallery, and battles; 299/299 PASS, pak=234.45MiB)",
+  "source_sha": "11cb2673af8bdcb683128743b6a29aed50a482e5"
 }
