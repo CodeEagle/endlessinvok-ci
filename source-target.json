@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "e66cac25b9340c3da8d979720d3f7fd71d5dd904",
-  "last_release_tag": "v1.2.0-b291",
-  "updated_at": "2026-12-30T12:28:16Z",
+  "last_released_sha": "1d39f8789d40371ee985b87d5630e29287e66dba",
+  "last_release_tag": "v1.2.0-b292",
+  "updated_at": "2026-12-30T12:51:30.766Z",
   "triggered_at": "2026-12-30T12:28:16Z",
   "note": "main 1d39f878 (P0 CARBON R1 approved: restore full 6-slot real-time welded skeletal rig across stage/arena/campaign/prey/gallery, remove W-B288 slotCount=0 static override & 16 redundant PNGs, fix BattleArena stage-6 FormationPresetStrip mount & gallery_anatomy_continuity; 301/301 PASS, pak=229.70MiB)",
   "source_sha": "1d39f8789d40371ee985b87d5630e29287e66dba"
