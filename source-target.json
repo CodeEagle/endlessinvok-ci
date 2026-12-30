@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "8ede08461e009ec35c2d91e16834856ebc9ae52c",
-  "last_release_tag": "v1.2.0-b294",
-  "updated_at": "2026-12-30T22:54:53Z",
+  "last_released_sha": "12f05966cfad6d11ae8b3fef51db5c7c09453ff4",
+  "last_release_tag": "v1.2.0-b295",
+  "updated_at": "2026-12-30T23:26:45.967Z",
   "triggered_at": "2026-12-30T22:54:53Z",
   "note": "main 12f05966 (W-B297 ee3f136b + W-B298 d3fda107 + W-B299-R4 54f28a32 3-track master merge for v1.2.0-b295: 24 POT 64x64 03_parts defringe & 10-element rig-seam-harmony-v2, 4-layer qinglv parallax & zero-node jade/cauldron craft, 05_icons/06_vfx POT RGBA + hitfeel/flow & cloud flipbook 128x128 guard; 309/309 PASS, qa:100/1000/v56 PASS, check/lint --strict/typecheck PASS, pak=230.60MiB<=236MiB)",
   "source_sha": "12f05966cfad6d11ae8b3fef51db5c7c09453ff4"
