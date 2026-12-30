@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "1d39f8789d40371ee985b87d5630e29287e66dba",
   "last_release_tag": "v1.2.0-b292",
-  "updated_at": "2026-12-30T15:33:00Z",
-  "triggered_at": "2026-12-30T15:33:00Z",
-  "note": "main 471c7682 (P0+P1 W-B293+W-B294+W-B295 CARBON approved & integrated: dual forbidden-word zeroed, single-CTA pre-battle, tap/auto-return victory settlement, Qinglv S-curve expedition map, 3-beat vivid combat lunge/1.35x VFX, aquatic/serpentine resonance_aura + centripetal joint weld; 305/305 PASS, lint 0/0, pak=229.70MiB)",
-  "source_sha": "471c76822bc39f35878f3fb6feb4223f8a4eb8ee"
+  "updated_at": "2026-12-30T17:27:00Z",
+  "triggered_at": "2026-12-30T17:27:00Z",
+  "note": "main 6311cd47 (W-B293..W-B296 CARBON approved & integrated: bare-runner dynamic media fallback, qa:100 100/100 & qa:1000 1000/1000 zero defects/islands/edge-clips, demon-tower Floor-1 reset skip & arena pennant skip, v113b serial bench; 306/306 PASS, qa:v56 PASS, lint 0/0, pak=229.70MiB)",
+  "source_sha": "6311cd4707c27f4230f089ffeadee51c8ec82217"
 }
