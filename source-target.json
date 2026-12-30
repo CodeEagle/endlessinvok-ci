@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "last_released_sha": "fcfc3ea1c46ee1dc6f299108b419952468865aa2",
-  "last_release_tag": "v1.2.0-b287",
-  "updated_at": "2026-12-30T01:03:33Z",
+  "last_released_sha": "275d9195bae4366ab2079feec02fe9c566995d34",
+  "last_release_tag": "v1.2.0-b288",
+  "updated_at": "2026-12-30T01:19:59.756Z",
   "triggered_at": "2026-12-30T01:03:33Z",
   "note": "main 11cb2673 (W-B288 full-screen Song-Qinglv 512/256 HD native monster portraits across Home stage, thumbs, AllBeastsGallery, and battles; 299/299 PASS, pak=234.45MiB)",
-  "source_sha": "11cb2673af8bdcb683128743b6a29aed50a482e5"
+  "source_sha": "275d9195bae4366ab2079feec02fe9c566995d34"
 }
