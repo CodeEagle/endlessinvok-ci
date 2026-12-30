@@ -1,8 +1,8 @@
 {
   "source_ref": "main",
-  "last_released_sha": "11cb2673af8bdcb683128743b6a29aed50a482e5",
-  "last_release_tag": "v1.2.0-b289",
-  "updated_at": "2026-12-30T08:19:45Z",
+  "last_released_sha": "dc771a9fff22dc6b71fc7db6fbd9b6fd58b98431",
+  "last_release_tag": "v1.2.0-b290",
+  "updated_at": "2026-12-30T08:47:06.712Z",
   "triggered_at": "2026-12-30T08:19:45Z",
   "note": "main dc771a9f (W-B290 CARBON R3 approved: one-screen zero-scrollbar UX + in-place skill panel + plain-Chinese copy + settings backup-code fix + s01/s06/Zheng CI fixes; 300/300 PASS, pak=234.45MiB)",
   "source_sha": "dc771a9fff22dc6b71fc7db6fbd9b6fd58b98431"
