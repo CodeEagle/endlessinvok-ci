@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "1d39f8789d40371ee985b87d5630e29287e66dba",
   "last_release_tag": "v1.2.0-b292",
-  "updated_at": "2026-12-30T12:51:30.766Z",
-  "triggered_at": "2026-12-30T12:28:16Z",
-  "note": "main 1d39f878 (P0 CARBON R1 approved: restore full 6-slot real-time welded skeletal rig across stage/arena/campaign/prey/gallery, remove W-B288 slotCount=0 static override & 16 redundant PNGs, fix BattleArena stage-6 FormationPresetStrip mount & gallery_anatomy_continuity; 301/301 PASS, pak=229.70MiB)",
-  "source_sha": "1d39f8789d40371ee985b87d5630e29287e66dba"
+  "updated_at": "2026-12-30T13:46:43Z",
+  "triggered_at": "2026-12-30T13:46:43Z",
+  "note": "main 9aa32ef8 (W-B292 CARBON R1 merge approved: integrate Google Flow 10-scene 9:16 portrait cutscenes & ambient backdrop streaming onto main@1d39f878 with full 6-slot real-time welded skeletal rig preserved; 302/302 PASS, lint 0/0, pak=229.70MiB)",
+  "source_sha": "9aa32ef89f173f9b87e8c2844be6b48b98d03b80"
 }
