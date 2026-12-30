@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "dc771a9fff22dc6b71fc7db6fbd9b6fd58b98431",
   "last_release_tag": "v1.2.0-b290",
-  "updated_at": "2026-12-30T08:47:06.712Z",
-  "triggered_at": "2026-12-30T08:19:45Z",
-  "note": "main dc771a9f (W-B290 CARBON R3 approved: one-screen zero-scrollbar UX + in-place skill panel + plain-Chinese copy + settings backup-code fix + s01/s06/Zheng CI fixes; 300/300 PASS, pak=234.45MiB)",
-  "source_sha": "dc771a9fff22dc6b71fc7db6fbd9b6fd58b98431"
+  "updated_at": "2026-12-30T09:06:11Z",
+  "triggered_at": "2026-12-30T09:06:11Z",
+  "note": "main e66cac25 (W-B291 CARBON R3 approved: stage foraging frame-0 turn + 0.84s 3-stage 4-particle devour vortex VFX + 8-step plain guide & Step-6 devour direct route + OTA multi-mirror fallback; 301/301 PASS, pak=234.45MiB)",
+  "source_sha": "e66cac25b9340c3da8d979720d3f7fd71d5dd904"
 }
