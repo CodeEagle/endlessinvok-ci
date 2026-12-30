@@ -1,9 +1,9 @@
 {
   "source_ref": "main",
-  "last_released_sha": "6311cd4707c27f4230f089ffeadee51c8ec82217",
-  "last_release_tag": "v1.2.0-b293",
-  "updated_at": "2026-12-30T17:45:43.877Z",
+  "last_released_sha": "8ede08461e009ec35c2d91e16834856ebc9ae52c",
+  "last_release_tag": "v1.2.0-b294",
+  "updated_at": "2026-12-30T18:10:04.924Z",
   "triggered_at": "2026-12-30T17:38:30Z",
   "note": "main 8ede0846 (W-B293..W-B296 + pocket_e2e bounty finish headline alignment: bare-runner dynamic media fallback, qa:100 100/100 & qa:1000 1000/1000 zero defects/islands/edge-clips, demon-tower Floor-1 reset skip & arena pennant skip, v113b serial bench, W-B293 victory/defeat regex; 306/306 PASS, qa:v56 PASS, lint 0/0, pak=229.70MiB)",
-  "source_sha": "6311cd4707c27f4230f089ffeadee51c8ec82217"
+  "source_sha": "8ede08461e009ec35c2d91e16834856ebc9ae52c"
 }
