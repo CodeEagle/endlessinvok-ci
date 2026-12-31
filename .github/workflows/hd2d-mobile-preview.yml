@@ -13,9 +13,9 @@ jobs:
     uses: ./.github/workflows/release-mobile.yml
     with:
       source_ref: "feat/hd2d-infinite-roam-mobile"
-      source_sha: "c5cba10ea9c5df423d785df2c37ed169c2101df6"
+      source_sha: "eb4dd151652759f987afb8e5f94117954ca9b029"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
-      upload_testflight: false
+      upload_testflight: true
     secrets: inherit
