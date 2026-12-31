@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "12f05966cfad6d11ae8b3fef51db5c7c09453ff4",
   "last_release_tag": "v1.2.0-b295",
-  "updated_at": "2026-12-31T05:26:46Z",
-  "triggered_at": "2026-12-31T05:26:46Z",
-  "note": "main 82706537 (W-B300 9f5c9395 + W-B301 a53de67d + W-B302 fac34ab0 3-track master merge for v1.2.0-b296: remaining 03_parts POT 64x64 qinglv defringe & 10-element rig-evolution-aura, 9 04_ui POT craft borders & expedition jade/boss-seal pulse + WCAG contrast, boss-phase-flow 50% warning/counter & 30/60/144Hz expDecayLerp + 60Hz zero-alloc gate; 312/312 PASS, qa:100/1000/v56 PASS, check/lint --strict/typecheck PASS, pak=230.78MiB<=236MiB)",
-  "source_sha": "82706537733f4c63f11ae56ac675e3304bb0197c"
+  "updated_at": "2026-12-31T08:39:50Z",
+  "triggered_at": "2026-12-31T08:39:50Z",
+  "note": "main 08287b87 (W-B303 d81d9f93 CARBON R1 approved on W-B300+301+302 82706537 for v1.2.0-b296: bare-node SDK fallback for w_b302 gate & 24pt cinnabar picker badge contrast; 313/313 PASS, qa:100/1000/v56 PASS, check/lint --strict/typecheck PASS, pak=230.78MiB<=236MiB)",
+  "source_sha": "08287b87773a2294f4e8ea6f8c06eb382771172d"
 }
