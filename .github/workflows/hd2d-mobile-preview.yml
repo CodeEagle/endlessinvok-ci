@@ -1,0 +1,21 @@
+name: EndlessInvok HD-2D Mobile Preview (Isolated)
+
+on:
+  push:
+    branches:
+      - preview/hd2d-mobile
+
+permissions:
+  contents: write
+
+jobs:
+  mobile-preview:
+    uses: ./.github/workflows/release-mobile.yml
+    with:
+      source_ref: "feat/hd2d-infinite-roam-mobile"
+      source_sha: "62010b0e74857a8154dcf9e78100768894a49f9c"
+      publish_ota_mirror: false
+      publish_public_ota: false
+      upload_release: true
+      upload_testflight: true
+    secrets: inherit
