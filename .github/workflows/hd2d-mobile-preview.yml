@@ -13,7 +13,7 @@ jobs:
     uses: ./.github/workflows/release-mobile.yml
     with:
       source_ref: "feat/hd2d-pocket-native-dual-mode"
-      source_sha: "b9edfb51961c0ffba0d21512d0d14621adb6a98c"
+      source_sha: "4db917f89f7eb089c81e82224abe1b81904907e8"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
