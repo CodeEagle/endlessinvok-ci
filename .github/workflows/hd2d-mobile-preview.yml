@@ -13,7 +13,7 @@ jobs:
     uses: ./.github/workflows/release-mobile.yml
     with:
       source_ref: "feat/metal-hd2d-v2-isometric-fusion"
-      source_sha: "e16f066f2670ca1f52ebe80e99af405231db76e5"
+      source_sha: "20aac629042d9bf19ff0a1382b2b977b04acb353"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
