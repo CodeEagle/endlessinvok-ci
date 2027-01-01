@@ -13,7 +13,7 @@ jobs:
     uses: ./.github/workflows/release-mobile.yml
     with:
       source_ref: "feat/shanhai-world-map-switcher"
-      source_sha: "9a5f5db42ac9294c36e4a4c22a3ffb600bc2218e"
+      source_sha: "015642646d715ddc13bdda41639f5dd97750b582"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
