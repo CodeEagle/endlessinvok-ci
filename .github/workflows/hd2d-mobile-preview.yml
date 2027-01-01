@@ -12,8 +12,8 @@ jobs:
   mobile-preview:
     uses: ./.github/workflows/release-mobile.yml
     with:
-      source_ref: "feat/shanhai-world-map-switcher"
-      source_sha: "b8fb1e6fa76485c758a6ac10c84cc5a7757e30d7"
+      source_ref: "feat/hd2d-pocket-native-dual-mode"
+      source_sha: "621d1685c205f36605f8b821b21d9d2371dafbaa"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
