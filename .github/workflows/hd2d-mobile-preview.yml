@@ -12,8 +12,8 @@ jobs:
   mobile-preview:
     uses: ./.github/workflows/release-mobile.yml
     with:
-      source_ref: "feat/hd2d-infinite-roam-mobile"
-      source_sha: "eb4dd151652759f987afb8e5f94117954ca9b029"
+      source_ref: "feat/hd2d-pocket-native-dual-mode"
+      source_sha: "76d619edf328ff21ae68fc848cda5ca5d0fab97b"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
