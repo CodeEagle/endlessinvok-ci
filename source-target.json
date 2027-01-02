@@ -2,8 +2,8 @@
   "source_ref": "main",
   "last_released_sha": "08287b87773a2294f4e8ea6f8c06eb382771172d",
   "last_release_tag": "v1.2.0-b310",
-  "updated_at": "2027-01-01T23:58:53Z",
-  "triggered_at": "2027-01-01T23:58:53Z",
-  "note": "W-B314-MergeRelease: merge HD-2D V3 dual-engine native 3D (Metal + OpenGL ES 3.0) into main + trim 5.06 MiB app.pak payload (<=234 MiB) + full 36-screen audit & release",
-  "source_sha": "fd6d755cb323f2b1d09c3fc325d08ab1b219e6c3"
+  "updated_at": "2027-01-02T00:10:12Z",
+  "triggered_at": "2027-01-02T00:10:12Z",
+  "note": "W-B314-MergeRelease: HD-2D V3 dual-engine native 3D + app.pak <= 234 MiB + s20 beacon WCAG & E2E 45境名录 fix",
+  "source_sha": "6eaba9a360e357673260c0e39a6b5aee06847a5b"
 }
