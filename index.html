@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《山海异兽传》CI 运维工作台 · v1.2.0-b324 (3508f10)</title>
+  <style>
+    :root {
+      --bg: #0c1413;
+      --bg-elev: #131f1d;
+      --bg-card: #182724;
+      --bg-card-hover: #1e322e;
+      --border: #273e39;
+      --border-gold: rgba(217, 174, 91, 0.45);
+      --text: #eef3ef;
+      --text-muted: #98aea6;
+      --ink-cream: #f6efe0;
+      --gold: #d9ae5b;
+      --jade: #2ec28b;
+      --jade-soft: rgba(46, 194, 139, 0.14);
+      --amber: #f0ad4e;
+      --amber-soft: rgba(240, 173, 78, 0.16);
+      --red: #e55b50;
+      --red-soft: rgba(229, 91, 80, 0.16);
+      --blue: #5bc0de;
+      --blue-soft: rgba(91, 192, 222, 0.16);
+      --na: #7d8f8a;
+      --na-soft: rgba(125, 143, 138, 0.16);
+      --radius: 12px;
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, #18302b 0%, var(--bg) 52%);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    a { color: var(--gold); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1420px; margin: 0 auto; padding: 20px 18px 64px; }
+
+    /* Top Quick Nav */
+    .quick-nav {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; border-radius: var(--radius);
+      background: rgba(19, 31, 29, 0.92); border: 1px solid var(--border);
+      margin-bottom: 16px; position: sticky; top: 8px; z-index: 40; backdrop-filter: blur(8px);
+    }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .nav-chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+      border-radius: 8px; font-size: 12px; font-weight: 600;
+      background: var(--bg-card); color: var(--ink-cream); border: 1px solid var(--border);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .nav-chip:hover { border-color: var(--gold); background: var(--bg-card-hover); text-decoration: none; }
+    .nav-chip.primary { background: rgba(217, 174, 91, 0.14); border-color: var(--border-gold); color: var(--gold); }
+    .btn {
+      background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { border-color: var(--gold); }
+    .btn.active { background: var(--gold); color: #121a18; border-color: var(--gold); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    /* Hero */
+    .hero {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px;
+      padding: 22px 24px; border-radius: 16px;
+      background: linear-gradient(135deg, #162b26 0%, #101d1b 70%, #1d261c 100%);
+      border: 1px solid var(--border); box-shadow: var(--shadow); margin-bottom: 18px;
+    }
+    .hero h1 { margin: 0 0 6px; font-size: clamp(20px, 2.5vw, 28px); letter-spacing: 0.5px; color: var(--ink-cream); }
+    .hero-sub { color: var(--text-muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 14px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+      border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid transparent; white-space: nowrap;
+    }
+    .pill-pass { background: var(--jade-soft); color: var(--jade); border-color: rgba(46,194,139,0.35); }
+    .pill-warn { background: var(--amber-soft); color: var(--amber); border-color: rgba(240,173,78,0.35); }
+    .pill-fail { background: var(--red-soft); color: var(--red); border-color: rgba(229,91,80,0.4); }
+    .pill-running { background: var(--blue-soft); color: var(--blue); border-color: rgba(91,192,222,0.4); }
+    .pill-na { background: var(--na-soft); color: var(--na); border-color: rgba(125,143,138,0.35); }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px; margin-bottom: 20px;
+    }
+    .kpi-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 15px 18px;
+    }
+    .kpi-label { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+    .kpi-val { font-size: 24px; font-weight: 700; color: var(--ink-cream); }
+    .kpi-sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+
+    .section-title {
+      font-size: 16px; font-weight: 700; color: #f3ead5; margin: 24px 0 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .section-hint { font-size: 12px; color: var(--text-muted); font-weight: 400; }
+
+    /* Two-column Overview: OTA + Audit/Acceptance */
+    .dual-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px;
+    }
+    .panel {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .panel-head h2 { margin: 0; font-size: 16px; color: var(--ink-cream); }
+    .kv-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;
+    }
+    .kv-box {
+      background: #101b19; border: 1px solid #203430; border-radius: 8px; padding: 8px 10px;
+    }
+    .kv-k { font-size: 11px; color: var(--text-muted); }
+    .kv-v { font-size: 14px; font-weight: 700; color: var(--ink-cream); margin-top: 2px; }
+    .notes-list { margin: 0; padding-left: 18px; font-size: 13px; color: #d6e2dc; }
+    .notes-list li { margin-bottom: 4px; }
+    .link-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
+
+    /* Pipeline Matrix */
+    .pipe-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 12px;
+    }
+    .pipe-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .pipe-card:hover { transform: translateY(-2px); border-color: var(--gold); }
+    .pipe-card.state-fail { border-color: rgba(229, 91, 80, 0.58); }
+    .pipe-card.state-running { border-color: rgba(91, 192, 222, 0.55); }
+    .pipe-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .pipe-cat { font-size: 11px; color: var(--gold); font-weight: 600; }
+    .pipe-title { font-size: 15px; font-weight: 700; color: var(--ink-cream); }
+    .pipe-desc { font-size: 12px; color: var(--text-muted); }
+    .pipe-meta {
+      display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: #c7d6d0;
+      background: #101b19; border: 1px solid #203430; border-radius: 8px; padding: 6px 9px;
+    }
+    .pipe-actions { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-top: auto; }
+
+    /* Acceptance Mini Platform Chips */
+    .plat-mini-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px;
+    }
+    .plat-mini {
+      background: #101b19; border: 1px solid #203430; border-radius: 8px; padding: 8px 10px;
+      display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+    }
+
+    /* Recent Runs Table */
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .table-wrap {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #223733; white-space: nowrap; }
+    th { color: var(--text-muted); font-size: 12px; font-weight: 600; background: var(--bg-elev); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+
+    .footer {
+      margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border);
+      font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    }
+    @media (max-width: 640px) {
+      .wrap { padding: 12px 10px 48px; }
+      .hero { padding: 16px; }
+      .dual-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="quick-nav" aria-label="快捷导航栏">
+      <div class="nav-links">
+        <a class="nav-chip primary" href="https://github.com/CodeEagle/endlessinvok-ci/actions" target="_blank" rel="noopener">CI Actions 总览</a>
+        <a class="nav-chip" href="https://github.com/CodeEagle/endlessinvok-releases/releases" target="_blank" rel="noopener">OTA Releases</a>
+        <a class="nav-chip" id="nav-ota-json" href="https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/ota-release-notes.json" target="_blank" rel="noopener">ota-release-notes.json</a>
+        <a class="nav-chip" href="./acceptance/">多平台验收子看板</a>
+        <a class="nav-chip" href="./workbench-data.json" target="_blank" rel="noopener">JSON 数据源</a>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span id="live-sync-hint" style="font-size:11px;color:var(--text-muted)"></span>
+        <button class="btn" id="btn-live-refresh" type="button">实时刷新公开 API</button>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div>
+        <h1>《山海异兽传》CI 运维工作台</h1>
+        <div class="hero-sub">
+          <span>仓库：<strong class="mono">CodeEagle/endlessinvok-ci</strong></span>
+          <span>当前 OTA：<strong id="h-ota" class="mono"></strong></span>
+          <span>目标短 SHA：<strong id="h-sha" class="mono"></strong></span>
+          <span>静态构建时间：<strong id="h-time"></strong></span>
+        </div>
+      </div>
+      <div id="h-badge"></div>
+    </header>
+
+    <section class="kpi-grid" id="kpi-grid"></section>
+
+    <section class="dual-grid">
+      <article class="panel" id="ota-panel"></article>
+      <article class="panel" id="audit-panel"></article>
+    </section>
+
+    <div class="section-title">
+      <span>CI 流水线状态矩阵</span>
+      <span class="section-hint" id="pipe-source-hint">读取公开 GitHub Actions API</span>
+    </div>
+    <section class="pipe-grid" id="pipe-grid"></section>
+
+    <div class="section-title">
+      <span>近期流水线执行记录</span>
+      <div class="toolbar" style="margin:0">
+        <button class="btn active" data-run-filter="all" type="button">全部</button>
+        <button class="btn" data-run-filter="pass" type="button">通过</button>
+        <button class="btn" data-run-filter="fail" type="button">失败</button>
+        <button class="btn" data-run-filter="running" type="button">运行中</button>
+      </div>
+    </div>
+    <section class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>工作流</th>
+            <th>状态</th>
+            <th>Run</th>
+            <th>分支 / SHA</th>
+            <th>触发方式</th>
+            <th>耗时</th>
+            <th>更新时间 (UTC)</th>
+            <th>直达</th>
+          </tr>
+        </thead>
+        <tbody id="runs-tbody"></tbody>
+      </table>
+    </section>
+
+    <footer class="footer">
+      <span>Zero-Leak 公开运维工作台 · 仅聚合公开 API 与脱敏短 SHA，严禁包含私仓源码、密钥或本机路径</span>
+      <span><a href="https://github.com/CodeEagle/endlessinvok-ci" target="_blank" rel="noopener">CodeEagle/endlessinvok-ci</a> · <a href="https://github.com/CodeEagle/endlessinvok-releases" target="_blank" rel="noopener">CodeEagle/endlessinvok-releases</a></span>
+    </footer>
+  </div>
+
+  <script>
+    let DATA = {"schemaVersion": 1, "generatedAt": "2027-01-02T09:56:49Z", "repos": {"ci": "CodeEagle/endlessinvok-ci", "releases": "CodeEagle/endlessinvok-releases"}, "ota": {"repo": "CodeEagle/endlessinvok-releases", "tag": "v1.2.0-b324", "title": "EndlessInvok OTA v1.2.0-b324", "publishedAt": "2027-01-02T08:42:30.836Z", "releaseUrl": "https://github.com/CodeEagle/endlessinvok-releases/releases/tag/v1.2.0-b324", "otaNotesUrl": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/ota-release-notes.json", "signed": true, "shortReleasedSha": "3508f10", "summaryLines": ["fix(wild-atlas): restore HD full-body wild monsters, Song qinglv 512x256 world map & guide 2/8 typo (#71)"], "downloads": [{"name": "latest.json", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/latest.json", "sizeBytes": 354323}, {"name": "ota-release-notes.json", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/ota-release-notes.json", "sizeBytes": 657}, {"name": "shanhai-entry-3a9912f4eb003f1f.bin", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/shanhai-entry-3a9912f4eb003f1f.bin", "sizeBytes": 5832067}, {"name": "shanhai-ota-bundle-09cba3b3f45c8ef8.zip", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/shanhai-ota-bundle-09cba3b3f45c8ef8.zip", "sizeBytes": 175813921}, {"name": "shanhai-pak-blob-shanhai_atlas_b00-4a8245eba9e5995a.bin", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/shanhai-pak-blob-shanhai_atlas_b00-4a8245eba9e5995a.bin", "sizeBytes": 2506104}, {"name": "shanhai-pak-blob-shanhai_atlas_b01-cfcb3d6729e2a1d7.bin", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/shanhai-pak-blob-shanhai_atlas_b01-cfcb3d6729e2a1d7.bin", "sizeBytes": 2325257}, {"name": "shanhai-pak-blob-shanhai_atlas_b02-efb2f77cac4ec4a1.bin", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/shanhai-pak-blob-shanhai_atlas_b02-efb2f77cac4ec4a1.bin", "sizeBytes": 3158793}, {"name": "shanhai-pak-blob-shanhai_atlas_b03-a0bd44b40660f008.bin", "url": "https://github.com/CodeEagle/endlessinvok-releases/releases/download/v1.2.0-b324/shanhai-pak-blob-shanhai_atlas_b03-a0bd44b40660f008.bin", "sizeBytes": 2376320}], "sourceStatus": "live"}, "sourceTarget": {"sourceRef": "main", "shortSourceSha": "3508f10", "shortLastReleasedSha": "3508f10", "lastReleaseTag": "v1.2.0-b324", "updatedAt": "2027-01-02T08:57:29.582Z", "triggeredAt": "2027-01-02T08:05:44Z", "isSyncWithRelease": true}, "acceptance": {"available": false, "path": "./acceptance/", "summaryJsonPath": "./acceptance/data/acceptance-summary.json", "generatedAt": "", "otaVersion": "", "shortSha": "", "overallStatus": "na", "overallPassRate": null, "functionalPassRate": null, "perfPassRate": null, "visualPassRate": null, "platformsPassed": 0, "platformsTotal": 5, "coldSwitchP95Ms": null, "s01ColdBootMs": null, "totalScreenshots": 0, "maxScreensCovered": 0, "platforms": []}, "pipelineSourceStatus": "live", "pipelines": [{"key": "public-ci", "file": "ci.yml", "title": "Public CI（全量门禁）", "category": "核心门禁", "description": "QuickJS / Pocket 构建、合规检查、单元测试与 E2E 冒烟", "state": "pass", "status": "completed", "conclusion": "success", "runNumber": 433, "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:14:58Z", "durationSec": 549, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269981019", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/ci.yml"}, {"key": "ui-perf-audit", "file": "ui-perf-audit.yml", "title": "36 屏性能审计", "category": "36 屏审计", "description": "全 App 36 屏冷/热切页、滚动帧预算与图片加载性能剖析", "state": "pass", "status": "completed", "conclusion": "success", "runNumber": 196, "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:10:18Z", "durationSec": 269, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980975", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/ui-perf-audit.yml"}, {"key": "ui-visual-audit", "file": "ui-visual-audit.yml", "title": "36 屏视觉审计", "category": "36 屏审计", "description": "36 屏 Flutter FFI 渲染截图与可读性/防裁切视觉门禁", "state": "pass", "status": "completed", "conclusion": "success", "runNumber": 200, "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:10:43Z", "durationSec": 294, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980965", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/ui-visual-audit.yml"}, {"key": "vfx-tsubunova", "file": "vfx-tsubunova-bake.yml", "title": "TsubuNova VFX 审计", "category": "特效与资产", "description": "云端 TsubuNova Flipbook 特效烘焙与像素质量校验", "state": "pass", "status": "completed", "conclusion": "success", "runNumber": 147, "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:06:58Z", "durationSec": 69, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980981", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/vfx-tsubunova-bake.yml"}, {"key": "synthesis-qa", "file": "synthesis-qa.yml", "title": "100 融合 QA", "category": "核心玩法", "description": "百兽血契融合视觉 QA 与合成链路稳定性验证", "state": "pass", "status": "completed", "conclusion": "success", "runNumber": 386, "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:06:33Z", "durationSec": 44, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980945", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/synthesis-qa.yml"}, {"key": "auto-release", "file": "auto-release-main.yml", "title": "Auto-Release（自动发布）", "category": "发布流水线", "description": "监听主干合入并自动触发移动端 OTA 签名发布", "state": "pass", "status": "completed", "conclusion": "success", "runNumber": 428, "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:57:32Z", "durationSec": 3103, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980986", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/auto-release-main.yml"}, {"key": "release-mobile", "file": "release-mobile.yml", "title": "Mobile Release（双端出包）", "category": "发布流水线", "description": "iOS / Android 移动端与 OTA 签名包构建发布", "state": "na", "status": "not_run", "conclusion": "", "runNumber": null, "event": "", "branch": "", "shortSha": "", "updatedAt": "", "durationSec": null, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/release-mobile.yml", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/release-mobile.yml"}, {"key": "acceptance-matrix", "file": "acceptance-matrix.yml", "title": "全平台验收矩阵", "category": "多平台验收", "description": "Linux / Android / macOS / iOS Sim / Windows 五平台验收", "state": "na", "status": "not_run", "conclusion": "", "runNumber": null, "event": "", "branch": "", "shortSha": "", "updatedAt": "", "durationSec": null, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/acceptance-matrix.yml", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/acceptance-matrix.yml"}, {"key": "ci-workbench", "file": "deploy-ci-workbench.yml", "title": "CI 工作台部署", "category": "运维看板", "description": "定时与变更触发刷新 gh-pages 静态工作台", "state": "running", "status": "in_progress", "conclusion": "", "runNumber": 123, "event": "schedule", "branch": "main", "shortSha": "066dc44", "updatedAt": "2027-01-02T09:56:45Z", "durationSec": 3, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53281365006", "historyUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/workflows/deploy-ci-workbench.yml"}], "recentRuns": [{"workflowTitle": "CI 工作台部署", "file": "deploy-ci-workbench.yml", "runNumber": 123, "state": "running", "status": "in_progress", "conclusion": "", "event": "schedule", "branch": "main", "shortSha": "066dc44", "updatedAt": "2027-01-02T09:56:45Z", "durationSec": 3, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53281365006"}, {"workflowTitle": "pages build and deployment", "file": "pages-build-deployment", "runNumber": 123, "state": "pass", "status": "completed", "conclusion": "success", "event": "dynamic", "branch": "gh-pages", "shortSha": "a6cf831", "updatedAt": "2027-01-02T08:06:59Z", "durationSec": 58, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53270000890"}, {"workflowTitle": "CI 工作台部署", "file": "deploy-ci-workbench.yml", "runNumber": 122, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:06:03Z", "durationSec": 14, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269981030"}, {"workflowTitle": "Public CI（全量门禁）", "file": "ci.yml", "runNumber": 433, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:14:58Z", "durationSec": 549, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269981019"}, {"workflowTitle": "Auto-Release（自动发布）", "file": "auto-release-main.yml", "runNumber": 428, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:57:32Z", "durationSec": 3103, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980986"}, {"workflowTitle": "TsubuNova VFX 审计", "file": "vfx-tsubunova-bake.yml", "runNumber": 147, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:06:58Z", "durationSec": 69, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980981"}, {"workflowTitle": "36 屏性能审计", "file": "ui-perf-audit.yml", "runNumber": 196, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:10:18Z", "durationSec": 269, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980975"}, {"workflowTitle": "36 屏视觉审计", "file": "ui-visual-audit.yml", "runNumber": 200, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:10:43Z", "durationSec": 294, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980965"}, {"workflowTitle": "100 融合 QA", "file": "synthesis-qa.yml", "runNumber": 386, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "8c9396f", "updatedAt": "2027-01-02T08:06:33Z", "durationSec": 44, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53269980945"}, {"workflowTitle": "pages build and deployment", "file": "pages-build-deployment", "runNumber": 122, "state": "pass", "status": "completed", "conclusion": "success", "event": "dynamic", "branch": "gh-pages", "shortSha": "a8e9b65", "updatedAt": "2027-01-02T07:54:59Z", "durationSec": 27, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53268849920"}, {"workflowTitle": "Public CI（全量门禁）", "file": "ci.yml", "runNumber": 432, "state": "warn", "status": "completed", "conclusion": "cancelled", "event": "push", "branch": "main", "shortSha": "bf8857e", "updatedAt": "2027-01-02T08:07:25Z", "durationSec": 783, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53268833556"}, {"workflowTitle": "CI 工作台部署", "file": "deploy-ci-workbench.yml", "runNumber": 121, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "bf8857e", "updatedAt": "2027-01-02T07:54:35Z", "durationSec": 13, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53268833534"}, {"workflowTitle": "36 屏性能审计", "file": "ui-perf-audit.yml", "runNumber": 195, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "bf8857e", "updatedAt": "2027-01-02T07:59:00Z", "durationSec": 278, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53268833498"}, {"workflowTitle": "100 融合 QA", "file": "synthesis-qa.yml", "runNumber": 385, "state": "pass", "status": "completed", "conclusion": "success", "event": "push", "branch": "main", "shortSha": "bf8857e", "updatedAt": "2027-01-02T07:55:22Z", "durationSec": 60, "runUrl": "https://github.com/CodeEagle/endlessinvok-ci/actions/runs/53268833489"}]};
+    let runFilter = "all";
+    const GH_API = "https://" + "api.github.com";
+    const GH_WEB = "https://" + "github.com";
+
+    const STATE_LABELS = {
+      pass: "通过",
+      fail: "失败",
+      warn: "告警/取消",
+      running: "运行中",
+      na: "待运行",
+    };
+
+    function esc(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function pill(st, text) {
+      const k = ["pass", "fail", "warn", "running", "na"].includes(st) ? st : "na";
+      return `<span class="pill pill-${k}">${esc(text || STATE_LABELS[k])}</span>`;
+    }
+    function fmtTime(iso) {
+      if (!iso) return "—";
+      return String(iso).replace("T", " ").replace(/\.\d+Z$/, "Z").replace("Z", " UTC");
+    }
+    function fmtDur(sec) {
+      if (sec == null || Number.isNaN(sec)) return "—";
+      if (sec < 60) return `${sec}s`;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}m ${s}s`;
+    }
+    function fmtBytes(b) {
+      if (b == null) return "";
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function computeOverallState() {
+      const coreKeys = new Set(["public-ci", "ui-perf-audit", "ui-visual-audit", "vfx-tsubunova", "synthesis-qa", "auto-release"]);
+      const core = (DATA.pipelines || []).filter(p => coreKeys.has(p.key));
+      if (core.some(p => p.state === "fail")) return "fail";
+      if (core.some(p => p.state === "running")) return "running";
+      if (core.some(p => p.state === "warn")) return "warn";
+      if (core.some(p => p.state === "pass")) return "pass";
+      return "na";
+    }
+
+    function renderAll() {
+      const ota = DATA.ota || {};
+      const st = DATA.sourceTarget || {};
+      const acc = DATA.acceptance || {};
+      const pipes = DATA.pipelines || [];
+
+      document.getElementById("h-ota").textContent = ota.tag || "未发布";
+      document.getElementById("h-sha").textContent = st.shortSourceSha || "—";
+      document.getElementById("h-time").textContent = fmtTime(DATA.generatedAt);
+      if (ota.otaNotesUrl) {
+        document.getElementById("nav-ota-json").href = ota.otaNotesUrl;
+      }
+
+      const overall = computeOverallState();
+      const overallText = overall === "pass" ? "核心流水线全绿" : (overall === "fail" ? "存在失败门禁" : (overall === "running" ? "流水线运行中" : "待获取实时状态"));
+      document.getElementById("h-badge").innerHTML = pill(overall, overallText);
+
+      const activePipes = pipes.filter(p => p.state !== "na");
+      const passPipes = activePipes.filter(p => p.state === "pass").length;
+      const failPipes = activePipes.filter(p => p.state === "fail").length;
+      const runPipes = activePipes.filter(p => p.state === "running").length;
+
+      const kpis = [
+        {
+          label: "线上签名 OTA 基线",
+          val: ota.tag || "未发布",
+          sub: `已发布短 SHA: ${ota.shortReleasedSha || "—"} · ${fmtTime(ota.publishedAt)}`,
+        },
+        {
+          label: "CI 流水线健康度",
+          val: activePipes.length ? `${passPipes} / ${activePipes.length}` : "待同步",
+          sub: `失败 ${failPipes} · 运行中 ${runPipes} · 共追踪 ${pipes.length} 条工作流`,
+        },
+        {
+          label: "当前追踪目标 (source-target)",
+          val: st.shortSourceSha || "—",
+          sub: st.isSyncWithRelease ? "与线上 OTA 基线已对齐" : `分支 ${st.sourceRef || "main"} · 待合入/发布新变更`,
+        },
+        {
+          label: "多平台验收子看板",
+          val: acc.available ? (acc.overallPassRate != null ? `${acc.overallPassRate}%` : `${acc.platformsPassed}/${acc.platformsTotal}`) : "已预留入口",
+          sub: acc.available ? `冷切 P95: ${acc.coldSwitchP95Ms != null ? acc.coldSwitchP95Ms + "ms" : "—"} · 截图 ${acc.totalScreenshots} 张` : "兼容 acceptance/ 子路径自动接入",
+        },
+      ];
+      document.getElementById("kpi-grid").innerHTML = kpis.map(k => `
+        <div class="kpi-card">
+          <div class="kpi-label">${esc(k.label)}</div>
+          <div class="kpi-val mono">${esc(k.val)}</div>
+          <div class="kpi-sub">${esc(k.sub)}</div>
+        </div>
+      `).join("");
+
+      const dlLinks = (ota.downloads || []).slice(0, 4).map(d =>
+        `<a class="nav-chip" href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}${d.sizeBytes ? ` (${fmtBytes(d.sizeBytes)})` : ""}</a>`
+      ).join("");
+      document.getElementById("ota-panel").innerHTML = `
+        <div class="panel-head">
+          <h2>1. 线上 OTA 基线</h2>
+          ${pill(ota.signed ? "pass" : "na", ota.signed ? "已签名发布" : "待发布")}
+        </div>
+        <div class="kv-grid">
+          <div class="kv-box"><div class="kv-k">当前版本 Tag</div><div class="kv-v mono">${esc(ota.tag || "—")}</div></div>
+          <div class="kv-box"><div class="kv-k">发布短 SHA</div><div class="kv-v mono">${esc(ota.shortReleasedSha || "—")}</div></div>
+          <div class="kv-box"><div class="kv-k">发布时间</div><div class="kv-v" style="font-size:12px">${esc(fmtTime(ota.publishedAt))}</div></div>
+        </div>
+        <div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">更新摘要</div>
+          <ul class="notes-list">
+            ${(ota.summaryLines || []).map(line => `<li>${esc(line)}</li>`).join("")}
+          </ul>
+        </div>
+        <div class="link-row">
+          <a class="nav-chip primary" href="${esc(ota.releaseUrl)}" target="_blank" rel="noopener">打开 Release 页面</a>
+          <a class="nav-chip" href="${esc(ota.otaNotesUrl)}" target="_blank" rel="noopener">查看 ota-release-notes.json</a>
+          ${dlLinks}
+        </div>
+      `;
+
+      const perfPipe = pipes.find(p => p.key === "ui-perf-audit");
+      const visPipe = pipes.find(p => p.key === "ui-visual-audit");
+      const platMiniHtml = (acc.available && acc.platforms && acc.platforms.length)
+        ? `<div class="plat-mini-grid">${acc.platforms.map(pl => `
+            <div class="plat-mini">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong>${esc(pl.label)}</strong>
+                ${pill(pl.status)}
+              </div>
+              <span style="color:var(--text-muted);font-size:11px">${pl.totalScreens} 屏 · ${pl.screenshotCount} 图</span>
+            </div>
+          `).join("")}</div>`
+        : `<div style="font-size:12px;color:var(--text-muted);background:#101b19;border:1px dashed #2b443e;border-radius:8px;padding:10px 12px">
+            已预留 <code class="mono">acceptance/</code> 子路径与 <code class="mono">acceptance/data/acceptance-summary.json</code> 自动挂载位；后续 <code class="mono">acceptance-matrix.yml</code> 写入后本面板将自动展示 5 平台实时通过率、冷切 P95 与脱敏截图入口。
+          </div>`;
+
+      document.getElementById("audit-panel").innerHTML = `
+        <div class="panel-head">
+          <h2>2. 36 屏审计摘要与多平台验收入口</h2>
+          ${pill(acc.available ? acc.overallStatus : (perfPipe ? perfPipe.state : "na"), acc.available ? "多平台看板已就绪" : "兼容挂载就绪")}
+        </div>
+        <div class="kv-grid">
+          <div class="kv-box"><div class="kv-k">目标短 SHA (脱敏)</div><div class="kv-v mono">${esc(st.shortSourceSha || "—")}</div></div>
+          <div class="kv-box"><div class="kv-k">36 屏性能审计</div><div class="kv-v">${perfPipe ? pill(perfPipe.state) : pill("na")}</div></div>
+          <div class="kv-box"><div class="kv-k">36 屏视觉审计</div><div class="kv-v">${visPipe ? pill(visPipe.state) : pill("na")}</div></div>
+          <div class="kv-box"><div class="kv-k">配置更新时间</div><div class="kv-v" style="font-size:12px">${esc(fmtTime(st.updatedAt))}</div></div>
+        </div>
+        ${platMiniHtml}
+        <div class="link-row">
+          <a class="nav-chip primary" href="./acceptance/">进入多平台验收子看板 (acceptance/)</a>
+          ${perfPipe ? `<a class="nav-chip" href="${esc(perfPipe.historyUrl)}" target="_blank" rel="noopener">36 屏性能历史</a>` : ""}
+          ${visPipe ? `<a class="nav-chip" href="${esc(visPipe.historyUrl)}" target="_blank" rel="noopener">36 屏视觉历史</a>` : ""}
+        </div>
+      `;
+
+      document.getElementById("pipe-source-hint").textContent =
+        DATA.pipelineSourceStatus === "live" ? "数据来源：公开 GitHub Actions API（已同步）" :
+        (DATA.pipelineSourceStatus === "browser-live" ? "数据来源：浏览器直连公开 GitHub API（实时）" : "静态初始快照（可点击右上角「实时刷新公开 API」拉取最新状态）");
+
+      document.getElementById("pipe-grid").innerHTML = pipes.map(p => `
+        <article class="pipe-card state-${esc(p.state)}">
+          <div class="pipe-head">
+            <div>
+              <div class="pipe-cat">${esc(p.category)}</div>
+              <div class="pipe-title">${esc(p.title)}</div>
+            </div>
+            ${pill(p.state)}
+          </div>
+          <div class="pipe-desc">${esc(p.description)}</div>
+          <div class="pipe-meta">
+            <span>Run: <strong class="mono">${p.runNumber ? "#" + p.runNumber : "—"}</strong></span>
+            <span>分支: <strong class="mono">${esc(p.branch || "—")}</strong></span>
+            <span>耗时: <strong class="mono">${fmtDur(p.durationSec)}</strong></span>
+            <span>更新: <strong>${fmtTime(p.updatedAt)}</strong></span>
+          </div>
+          <div class="pipe-actions">
+            <a href="${esc(p.runUrl)}" target="_blank" rel="noopener">查看最新 Run →</a>
+            <a href="${esc(p.historyUrl)}" target="_blank" rel="noopener" style="color:var(--text-muted)">历史记录</a>
+          </div>
+        </article>
+      `).join("");
+
+      renderRunsTable();
+    }
+
+    function renderRunsTable() {
+      const tbody = document.getElementById("runs-tbody");
+      const runs = (DATA.recentRuns || []).filter(r => runFilter === "all" || r.state === runFilter);
+      if (runs.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:20px">暂无匹配的公开流水线运行记录（点击右上角「实时刷新公开 API」获取最新记录）</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = runs.map(r => `
+        <tr>
+          <td><strong>${esc(r.workflowTitle)}</strong></td>
+          <td>${pill(r.state)}</td>
+          <td class="mono">${r.runNumber ? "#" + r.runNumber : "—"}</td>
+          <td class="mono">${esc(r.branch || "—")} · ${esc(r.shortSha || "—")}</td>
+          <td class="mono">${esc(r.event || "—")}</td>
+          <td class="mono">${fmtDur(r.durationSec)}</td>
+          <td>${esc(fmtTime(r.updatedAt))}</td>
+          <td><a href="${esc(r.runUrl)}" target="_blank" rel="noopener">详情</a></td>
+        </tr>
+      `).join("");
+    }
+
+    async function tryLoadAcceptanceSubpath() {
+      try {
+        const resp = await fetch("./acceptance/data/acceptance-summary.json", { cache: "no-store" });
+        if (!resp.ok) return;
+        const d = await resp.json();
+        if (d && d.overview) {
+          DATA.acceptance = {
+            available: true,
+            path: "./acceptance/",
+            summaryJsonPath: "./acceptance/data/acceptance-summary.json",
+            generatedAt: d.generatedAt || "",
+            otaVersion: d.overview.otaVersion || "",
+            shortSha: d.overview.shortSha || "",
+            overallStatus: d.overview.overallStatus || "na",
+            overallPassRate: d.overview.overallPassRate,
+            platformsPassed: d.overview.platformsPassed || 0,
+            platformsTotal: d.overview.platformsTotal || (d.platforms ? d.platforms.length : 5),
+            coldSwitchP95Ms: d.overview.coldSwitchP95Ms,
+            s01ColdBootMs: d.overview.s01ColdBootMs,
+            totalScreenshots: d.overview.totalScreenshots || 0,
+            platforms: (d.platforms || []).map(pl => ({
+              platform: pl.platform,
+              label: pl.label || pl.platform,
+              status: pl.status || "na",
+              totalScreens: (pl.summary || {}).totalScreens || 0,
+              screenshotCount: (pl.summary || {}).screenshotCount || 0,
+              coldSwitchP95Ms: (pl.summary || {}).coldSwitchP95Ms,
+            })),
+          };
+          renderAll();
+        }
+      } catch (_) {}
+    }
+
+    function normalizeRunStateClient(status, conclusion) {
+      const st = String(status || "").toLowerCase();
+      const cc = String(conclusion || "").toLowerCase();
+      if (["in_progress", "queued", "waiting", "pending", "requested"].includes(st)) return "running";
+      if (cc === "success") return "pass";
+      if (["failure", "timed_out", "startup_failure", "action_required"].includes(cc)) return "fail";
+      if (["cancelled", "skipped", "neutral", "stale"].includes(cc)) return "warn";
+      return "na";
+    }
+
+    async function refreshFromPublicApi() {
+      const btn = document.getElementById("btn-live-refresh");
+      const hint = document.getElementById("live-sync-hint");
+      btn.disabled = true;
+      hint.textContent = "正在拉取公开 GitHub API…";
+      try {
+        const ciRepo = DATA.repos.ci;
+        const relRepo = DATA.repos.releases;
+        const [runsResp, relResp] = await Promise.all([
+          fetch(`${GH_API}/repos/${ciRepo}/actions/runs?per_page=50`),
+          fetch(`${GH_API}/repos/${relRepo}/releases/latest`),
+        ]);
+        if (runsResp.ok) {
+          const runsJson = await runsResp.json();
+          const wfRuns = runsJson.workflow_runs || [];
+          const byFile = {};
+          for (const r of wfRuns) {
+            const fname = (r.path || "").split("/").pop();
+            if (fname && !byFile[fname]) byFile[fname] = r;
+          }
+          DATA.pipelines = (DATA.pipelines || []).map(p => {
+            const r = byFile[p.file];
+            if (!r) return p;
+            const dur = r.run_started_at && r.updated_at
+              ? Math.max(0, Math.round((new Date(r.updated_at) - new Date(r.run_started_at)) / 1000))
+              : null;
+            return {
+              ...p,
+              state: normalizeRunStateClient(r.status, r.conclusion),
+              status: r.status || "",
+              conclusion: r.conclusion || "",
+              runNumber: r.run_number,
+              event: r.event || "",
+              branch: r.head_branch || "",
+              shortSha: (r.head_sha || "").slice(0, 7),
+              updatedAt: r.updated_at || r.created_at || "",
+              durationSec: dur,
+              runUrl: r.html_url || p.historyUrl,
+            };
+          });
+          DATA.recentRuns = wfRuns.slice(0, 14).map(r => {
+            const fname = (r.path || "").split("/").pop();
+            const match = (DATA.pipelines || []).find(p => p.file === fname);
+            const dur = r.run_started_at && r.updated_at
+              ? Math.max(0, Math.round((new Date(r.updated_at) - new Date(r.run_started_at)) / 1000))
+              : null;
+            return {
+              workflowTitle: match ? match.title : (r.name || fname || "Workflow"),
+              file: fname,
+              runNumber: r.run_number,
+              state: normalizeRunStateClient(r.status, r.conclusion),
+              status: r.status || "",
+              conclusion: r.conclusion || "",
+              event: r.event || "",
+              branch: r.head_branch || "",
+              shortSha: (r.head_sha || "").slice(0, 7),
+              updatedAt: r.updated_at || r.created_at || "",
+              durationSec: dur,
+              runUrl: r.html_url || `${GH_WEB}/${ciRepo}/actions`,
+            };
+          });
+          DATA.pipelineSourceStatus = "browser-live";
+        }
+        if (relResp.ok) {
+          const relJson = await relResp.json();
+          if (relJson.tag_name) {
+            DATA.ota.tag = relJson.tag_name;
+            DATA.ota.publishedAt = relJson.published_at || DATA.ota.publishedAt;
+            DATA.ota.releaseUrl = relJson.html_url || DATA.ota.releaseUrl;
+            DATA.ota.signed = true;
+            if (Array.isArray(relJson.assets)) {
+              DATA.ota.downloads = relJson.assets.slice(0, 8).map(a => ({
+                name: a.name,
+                url: a.browser_download_url,
+                sizeBytes: a.size,
+              }));
+            }
+          }
+        }
+        hint.textContent = "已同步最新公开状态";
+        renderAll();
+      } catch (_) {
+        hint.textContent = "公开 API 访问受限，继续展示静态快照";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.querySelectorAll("[data-run-filter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        runFilter = btn.getAttribute("data-run-filter");
+        document.querySelectorAll("[data-run-filter]").forEach(b => b.classList.toggle("active", b === btn));
+        renderRunsTable();
+      });
+    });
+    document.getElementById("btn-live-refresh").addEventListener("click", refreshFromPublicApi);
+
+    renderAll();
+    tryLoadAcceptanceSubpath();
+  </script>
+</body>
+</html>
