@@ -12,8 +12,8 @@ jobs:
   mobile-preview:
     uses: ./.github/workflows/release-mobile.yml
     with:
-      source_ref: "feat/metal-hd2d-v2-isometric-fusion"
-      source_sha: "fd72f65408021eefda399cdb9dba24ea008016ae"
+      source_ref: "feat/metal-hd2d-v4-shanhai-wilderness-hd-stitch"
+      source_sha: "2f247391cf8da9e2c043c23a697af9feaa3d7f11"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
