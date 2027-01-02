@@ -13,7 +13,7 @@ jobs:
     uses: ./.github/workflows/release-mobile.yml
     with:
       source_ref: "feat/metal-hd2d-v4-shanhai-wilderness-hd-stitch"
-      source_sha: "2f247391cf8da9e2c043c23a697af9feaa3d7f11"
+      source_sha: "3bb8265f72f9508a7a023384d627f1a3ea66919e"
       publish_ota_mirror: false
       publish_public_ota: false
       upload_release: true
