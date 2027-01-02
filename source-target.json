@@ -5,5 +5,5 @@
   "updated_at": "2027-01-02T05:29:27Z",
   "triggered_at": "2027-01-02T05:29:27Z",
   "note": "W-B319-MergeRelease: merge CARBON R2 approved HD-2D V4 Shanhai wilderness & native 3D stitch into main + repair main CI gates + full 36-screen audit & dual-channel release",
-  "source_sha": "a1d08c795a26dad2221ba0a956ca27492cd13629"
+  "source_sha": "12b66600029229c98aa2b0c0ef5dbde55f843457"
 }
